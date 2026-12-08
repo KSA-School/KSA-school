@@ -1,0 +1,723 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function hasVerifiedEmailToken() {
+      return isVerifiedUser() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'h2097909@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function callerEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function callerAccessId() {
+      return callerEmail().replace('[^a-z0-9_-]', '_');
+    }
+
+    function hasUserAccessDoc() {
+      return hasVerifiedEmailToken() &&
+        exists(/databases/$(database)/documents/userAccess/$(callerAccessId())) &&
+        get(/databases/$(database)/documents/userAccess/$(callerAccessId())).data.email == callerEmail();
+    }
+
+    function getUserAccessData() {
+      return get(/databases/$(database)/documents/userAccess/$(callerAccessId())).data;
+    }
+
+    function hasButtonAccess(btnKey) {
+      return hasUserAccessDoc() &&
+        getUserAccessData().buttons[btnKey] == true;
+    }
+
+    function hasMarksheetSubjectAccess(cls, subj) {
+      return hasButtonAccess('marksheet') &&
+        cls in getUserAccessData().marksheetPermissions &&
+        subj in getUserAccessData().marksheetPermissions[cls];
+    }
+
+    function canCreateSubjectMark(cls, subj, newMarks) {
+      return hasMarksheetSubjectAccess(cls, subj) || newMarks[subj] == -1;
+    }
+
+    function canCreateAllMarks(cls, newMarks) {
+      return canCreateSubjectMark(cls, 'bangla', newMarks) &&
+        canCreateSubjectMark(cls, 'english', newMarks) &&
+        canCreateSubjectMark(cls, 'math', newMarks) &&
+        canCreateSubjectMark(cls, 'social', newMarks) &&
+        canCreateSubjectMark(cls, 'science', newMarks) &&
+        canCreateSubjectMark(cls, 'religion', newMarks) &&
+        canCreateSubjectMark(cls, 'grammarBn', newMarks) &&
+        canCreateSubjectMark(cls, 'grammarEn', newMarks) &&
+        canCreateSubjectMark(cls, 'drawing', newMarks);
+    }
+
+    function canUpdateSubjectMark(cls, subj, newMarks, oldMarks) {
+      return hasMarksheetSubjectAccess(cls, subj) || newMarks[subj] == oldMarks[subj];
+    }
+
+    function canUpdateAllMarks(cls, newMarks, oldMarks) {
+      return canUpdateSubjectMark(cls, 'bangla', newMarks, oldMarks) &&
+        canUpdateSubjectMark(cls, 'english', newMarks, oldMarks) &&
+        canUpdateSubjectMark(cls, 'math', newMarks, oldMarks) &&
+        canUpdateSubjectMark(cls, 'social', newMarks, oldMarks) &&
+        canUpdateSubjectMark(cls, 'science', newMarks, oldMarks) &&
+        canUpdateSubjectMark(cls, 'religion', newMarks, oldMarks) &&
+        canUpdateSubjectMark(cls, 'grammarBn', newMarks, oldMarks) &&
+        canUpdateSubjectMark(cls, 'grammarEn', newMarks, oldMarks) &&
+        canUpdateSubjectMark(cls, 'drawing', newMarks, oldMarks);
+    }
+
+    function isValidClassName(cls) {
+      return cls is string &&
+        cls.size() >= 1 &&
+        cls.size() <= 30 &&
+        cls in ['শিক্ষক', 'প্লে', 'নার্সারী', 'প্রথম', 'দ্বিতীয়', 'তৃতীয়', 'চতুর্থ', 'পঞ্চম'];
+    }
+
+    function isValidStudentClassName(cls) {
+      return cls is string &&
+        cls.size() >= 1 &&
+        cls.size() <= 30 &&
+        cls in ['প্লে', 'নার্সারী', 'প্রথম', 'দ্বিতীয়', 'তৃতীয়', 'চতুর্থ', 'পঞ্চম'];
+    }
+
+    function isValidMarkValue(val) {
+      return val is number && val >= -1 && val <= 1000;
+    }
+
+    function isValidSubjectMarks(marks) {
+      return marks is map &&
+        marks.keys().hasAll([
+          'bangla', 'english', 'math', 'social', 'science',
+          'religion', 'grammarBn', 'grammarEn', 'drawing'
+        ]) &&
+        marks.keys().hasOnly([
+          'bangla', 'english', 'math', 'social', 'science',
+          'religion', 'grammarBn', 'grammarEn', 'drawing'
+        ]) &&
+        isValidMarkValue(marks.bangla) &&
+        isValidMarkValue(marks.english) &&
+        isValidMarkValue(marks.math) &&
+        isValidMarkValue(marks.social) &&
+        isValidMarkValue(marks.science) &&
+        isValidMarkValue(marks.religion) &&
+        isValidMarkValue(marks.grammarBn) &&
+        isValidMarkValue(marks.grammarEn) &&
+        isValidMarkValue(marks.drawing);
+    }
+
+    function isValidMarksheet(data) {
+      return data.keys().hasAll([
+          'studentId', 'className', 'marks', 'total', 'hasMarks',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'studentId', 'className', 'marks', 'total', 'hasMarks',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.studentId) &&
+        isValidStudentClassName(data.className) &&
+        isValidSubjectMarks(data.marks) &&
+        data.total is number && data.total >= 0 && data.total <= 9000 &&
+        data.hasMarks is bool &&
+        isValidId(data.updatedBy) &&
+        data.updatedBy == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClassSubjects(perms, cls) {
+      return !(cls in perms) || (
+        perms[cls] is list &&
+        perms[cls].size() <= 9 &&
+        perms[cls].hasOnly([
+          'bangla', 'english', 'math', 'social', 'science',
+          'religion', 'grammarBn', 'grammarEn', 'drawing'
+        ])
+      );
+    }
+
+    function isValidMarksheetPermissions(perms) {
+      return perms is map &&
+        perms.keys().hasOnly(['প্লে', 'নার্সারী', 'প্রথম', 'দ্বিতীয়', 'তৃতীয়', 'চতুর্থ', 'পঞ্চম']) &&
+        isValidClassSubjects(perms, 'প্লে') &&
+        isValidClassSubjects(perms, 'নার্সারী') &&
+        isValidClassSubjects(perms, 'প্রথম') &&
+        isValidClassSubjects(perms, 'দ্বিতীয়') &&
+        isValidClassSubjects(perms, 'তৃতীয়') &&
+        isValidClassSubjects(perms, 'চতুর্থ') &&
+        isValidClassSubjects(perms, 'পঞ্চম');
+    }
+
+    function isValidAccessButtons(buttons) {
+      return buttons is map &&
+        buttons.keys().hasAll(['addStudent', 'contact', 'uploadImage', 'marksheet']) &&
+        buttons.keys().hasOnly(['addStudent', 'contact', 'uploadImage', 'marksheet']) &&
+        buttons.addStudent is bool &&
+        buttons.contact is bool &&
+        buttons.uploadImage is bool &&
+        buttons.marksheet is bool;
+    }
+
+    function isValidUserAccess(data) {
+      return data.keys().hasAll([
+          'accessId', 'studentId', 'email', 'studentName', 'memberId',
+          'roll', 'className', 'buttons', 'marksheetPermissions',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'accessId', 'studentId', 'email', 'studentName', 'memberId',
+          'roll', 'className', 'photoDataUrl', 'buttons', 'marksheetPermissions',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.accessId) &&
+        isValidId(data.studentId) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 100 &&
+        data.memberId is string && data.memberId.size() <= 40 &&
+        data.roll is string && data.roll.size() <= 30 &&
+        isValidClassName(data.className) &&
+        (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 150000)) &&
+        isValidAccessButtons(data.buttons) &&
+        isValidMarksheetPermissions(data.marksheetPermissions) &&
+        isValidId(data.updatedBy) &&
+        data.updatedBy == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGalleryImage(data) {
+      return data.keys().hasAll(['name', 'dataUrl', 'createdAt', 'uploadedBy', 'isPublic']) &&
+        data.keys().hasOnly(['name', 'dataUrl', 'createdAt', 'uploadedBy', 'isPublic']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 750000 &&
+        data.uploadedBy is string && data.uploadedBy == request.auth.uid &&
+        data.isPublic is bool && data.isPublic == true &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDirectoryEntry(data) {
+      return data.keys().hasAll([
+          'name', 'roll', 'memberId', 'className',
+          'fatherName', 'motherName', 'mobile', 'gmail',
+          'approved', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'roll', 'memberId', 'className',
+          'fatherName', 'motherName', 'mobile', 'gmail',
+          'photoDataUrl', 'approved', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.roll is string && data.roll.size() <= 30 &&
+        data.memberId is string && data.memberId.size() <= 40 &&
+        isValidClassName(data.className) &&
+        data.fatherName is string && data.fatherName.size() <= 100 &&
+        data.motherName is string && data.motherName.size() <= 100 &&
+        data.mobile is string && data.mobile.size() <= 30 &&
+        data.gmail is string && data.gmail.size() <= 120 &&
+        (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 150000)) &&
+        data.approved is bool &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudentDirectoryIndex(data) {
+      return data.keys().hasAll([
+          'name', 'roll', 'memberId', 'className',
+          'approved', 'isClaimed', 'isPublicIndex', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'roll', 'memberId', 'className', 'photoDataUrl',
+          'approved', 'isClaimed', 'isPublicIndex', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.roll is string && data.roll.size() <= 30 &&
+        data.memberId is string && data.memberId.size() <= 40 &&
+        isValidClassName(data.className) &&
+        (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 150000)) &&
+        data.approved is bool &&
+        data.isClaimed is bool &&
+        data.isPublicIndex is bool && data.isPublicIndex == true &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidContactEntry(data) {
+      return data.keys().hasAll([
+          'name', 'roll', 'memberId', 'className',
+          'mobile', 'gmail', 'isPublic', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'roll', 'memberId', 'className',
+          'mobile', 'gmail', 'photoDataUrl', 'isPublic', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.roll is string && data.roll.size() <= 30 &&
+        data.memberId is string && data.memberId.size() <= 40 &&
+        isValidClassName(data.className) &&
+        data.mobile is string && data.mobile.size() <= 30 &&
+        data.gmail is string && data.gmail.size() <= 120 &&
+        (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 150000)) &&
+        data.isPublic is bool && data.isPublic == true &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOtpSettings(data) {
+      return data.keys().hasAll(['otpCode', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['otpCode', 'updatedBy', 'updatedAt']) &&
+        data.otpCode is string && data.otpCode.size() >= 1 && data.otpCode.size() <= 20 &&
+        isValidId(data.updatedBy) &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudentProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'studentId', 'email', 'otpVerified',
+          'submittedOtp', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'studentId', 'email', 'otpVerified',
+          'submittedOtp', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidId(data.studentId) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.otpVerified is bool &&
+        data.submittedOtp is string && data.submittedOtp.size() <= 20 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidConversation(data) {
+      return data.keys().hasAll([
+          'contactId', 'contactName', 'contactMemberId',
+          'participantUid', 'participantName', 'participantEmail',
+          'lastMessagePreview', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'contactId', 'contactName', 'contactMemberId',
+          'participantUid', 'participantName', 'participantEmail',
+          'lastMessagePreview', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.contactId) &&
+        data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 100 &&
+        data.contactMemberId is string && data.contactMemberId.size() <= 40 &&
+        isValidId(data.participantUid) &&
+        data.participantName is string && data.participantName.size() <= 100 &&
+        data.participantEmail is string && data.participantEmail.size() <= 120 &&
+        data.lastMessagePreview is string && data.lastMessagePreview.size() <= 140 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll([
+          'senderUid', 'senderName', 'senderRole',
+          'type', 'text', 'mediaDataUrl', 'durationSec', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'senderUid', 'senderName', 'senderRole',
+          'type', 'text', 'mediaDataUrl', 'durationSec', 'createdAt'
+        ]) &&
+        isValidId(data.senderUid) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100 &&
+        data.senderRole is string && data.senderRole in ['admin', 'user'] &&
+        data.type is string && data.type in ['text', 'image', 'voice'] &&
+        data.text is string && data.text.size() <= 2000 &&
+        data.mediaDataUrl is string && data.mediaDataUrl.size() <= 750000 &&
+        data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 180 &&
+        (
+          (data.type == 'text' && data.text.size() >= 1 && data.mediaDataUrl.size() == 0) ||
+          (data.type in ['image', 'voice'] && data.mediaDataUrl.size() >= 20)
+        ) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isConversationParticipant(cid) {
+      return isVerifiedUser() &&
+        get(/databases/$(database)/documents/conversations/$(cid)).data.participantUid == request.auth.uid;
+    }
+
+    function isDirectoryOwnerByEmail(entryId) {
+      return hasVerifiedEmailToken() &&
+        exists(/databases/$(database)/documents/directoryEntries/$(entryId)) &&
+        get(/databases/$(database)/documents/directoryEntries/$(entryId)).data.gmail.lower() == callerEmail();
+    }
+
+    function isDirectoryOwnerByPhone(entryId) {
+      return isVerifiedUser() &&
+        'phone_number' in request.auth.token &&
+        request.auth.token.phone_number is string &&
+        exists(/databases/$(database)/documents/directoryEntries/$(entryId)) &&
+        get(/databases/$(database)/documents/directoryEntries/$(entryId)).data.mobile == request.auth.token.phone_number;
+    }
+
+    function isMatchingDirectoryContact(contactId, data) {
+      let dir = get(/databases/$(database)/documents/directoryEntries/$(contactId)).data;
+      return dir.gmail.lower() == callerEmail() &&
+        dir.approved == true &&
+        data.name == dir.name &&
+        data.roll == dir.roll &&
+        data.memberId == dir.memberId &&
+        data.className == dir.className &&
+        data.mobile == dir.mobile &&
+        data.gmail.lower() == callerEmail();
+    }
+
+    match /galleryImages/{imageId} {
+      allow get: if isValidId(imageId) && (resource == null || existing().isPublic == true);
+      allow list: if existing().isPublic == true;
+      allow create: if (isAdmin() || hasButtonAccess('uploadImage')) &&
+        isValidId(imageId) &&
+        isValidGalleryImage(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if (isAdmin() || hasButtonAccess('uploadImage')) && isValidId(imageId);
+    }
+
+    match /directoryEntries/{entryId} {
+      allow get: if isValidId(entryId) && (
+        isAdmin() ||
+        hasButtonAccess('addStudent') ||
+        hasButtonAccess('marksheet') ||
+        (hasVerifiedEmailToken() && (resource == null || existing().gmail.lower() == callerEmail())) ||
+        isDirectoryOwnerByPhone(entryId)
+      );
+      allow list: if isAdmin() || hasButtonAccess('addStudent') || hasButtonAccess('marksheet');
+      allow create: if (isAdmin() || hasButtonAccess('addStudent')) &&
+        isValidId(entryId) &&
+        isValidDirectoryEntry(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().approved == false;
+      allow update: if isValidId(entryId) &&
+        isValidDirectoryEntry(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            (isAdmin() || hasButtonAccess('addStudent')) &&
+            (
+              (
+                incoming().approved == true &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['approved', 'updatedAt']) &&
+                existsAfter(/databases/$(database)/documents/contacts/$(entryId))
+              ) ||
+              (
+                incoming().approved == existing().approved &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'name', 'roll', 'memberId', 'className',
+                  'fatherName', 'motherName', 'mobile', 'gmail', 'photoDataUrl', 'updatedAt'
+                ])
+              )
+            )
+          ) ||
+          (
+            hasVerifiedEmailToken() &&
+            (existing().gmail == '' || existing().gmail.lower() == callerEmail()) &&
+            incoming().gmail.lower() == callerEmail() &&
+            incoming().approved == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['gmail', 'approved', 'updatedAt'])
+          )
+        );
+      allow delete: if (isAdmin() || hasButtonAccess('addStudent')) && isValidId(entryId);
+    }
+
+    match /studentDirectoryIndex/{entryId} {
+      allow get: if isValidId(entryId) && isVerifiedUser() && (resource == null || existing().isPublicIndex == true);
+      allow list: if isVerifiedUser() && existing().isPublicIndex == true;
+      allow create: if (isAdmin() || hasButtonAccess('addStudent')) &&
+        isValidId(entryId) &&
+        isValidStudentDirectoryIndex(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(entryId) &&
+        isValidStudentDirectoryIndex(incoming()) &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          hasButtonAccess('addStudent') ||
+          (
+            hasVerifiedEmailToken() &&
+            incoming().approved == true &&
+            incoming().isClaimed == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['approved', 'isClaimed', 'updatedAt']) &&
+            isDirectoryOwnerByEmail(entryId)
+          )
+        );
+      allow delete: if (isAdmin() || hasButtonAccess('addStudent')) && isValidId(entryId);
+    }
+
+    match /contacts/{contactId} {
+      allow get: if isValidId(contactId) && (resource == null || existing().isPublic == true);
+      allow list: if existing().isPublic == true;
+      allow create: if isValidId(contactId) &&
+        isValidContactEntry(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            (isAdmin() || hasButtonAccess('addStudent')) &&
+            existsAfter(/databases/$(database)/documents/directoryEntries/$(contactId))
+          ) ||
+          (
+            hasVerifiedEmailToken() &&
+            exists(/databases/$(database)/documents/directoryEntries/$(contactId)) &&
+            isMatchingDirectoryContact(contactId, incoming())
+          )
+        );
+      allow update: if isValidId(contactId) &&
+        isValidContactEntry(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            (isAdmin() || hasButtonAccess('addStudent')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'roll', 'memberId', 'className', 'mobile', 'gmail', 'photoDataUrl', 'updatedAt'
+            ])
+          ) ||
+          (
+            hasVerifiedEmailToken() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['gmail', 'updatedAt']) &&
+            incoming().gmail.lower() == callerEmail() &&
+            isDirectoryOwnerByEmail(contactId)
+          )
+        );
+      allow delete: if (isAdmin() || hasButtonAccess('addStudent')) && isValidId(contactId);
+    }
+
+    match /conversations/{conversationId} {
+      allow get: if isValidId(conversationId) &&
+        (isAdmin() || (isVerifiedUser() && (resource == null || existing().participantUid == request.auth.uid)));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().participantUid == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(conversationId) &&
+        isValidConversation(incoming()) &&
+        incoming().participantUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().contactId == 'admin-master-contact' || exists(/databases/$(database)/documents/contacts/$(incoming().contactId)));
+      allow update: if isVerifiedUser() &&
+        isValidId(conversationId) &&
+        (isAdmin() || existing().participantUid == request.auth.uid) &&
+        isValidConversation(incoming()) &&
+        incoming().contactId == existing().contactId &&
+        incoming().participantUid == existing().participantUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagePreview', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(conversationId);
+
+      match /messages/{messageId} {
+        allow get: if isValidId(conversationId) &&
+          isValidId(messageId) &&
+          (isAdmin() || isConversationParticipant(conversationId));
+        allow list: if isValidId(conversationId) &&
+          (isAdmin() || isConversationParticipant(conversationId));
+        allow create: if isVerifiedUser() &&
+          isValidId(conversationId) &&
+          isValidId(messageId) &&
+          (isAdmin() || isConversationParticipant(conversationId)) &&
+          isValidChatMessage(incoming()) &&
+          incoming().senderUid == request.auth.uid &&
+          (incoming().senderRole == 'user' || isAdmin()) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/conversations/$(conversationId));
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(conversationId) && isValidId(messageId);
+      }
+    }
+
+    match /marksheets/{studentId} {
+      allow get: if (isAdmin() || hasButtonAccess('marksheet')) && isValidId(studentId);
+      allow list: if isAdmin() || hasButtonAccess('marksheet');
+      allow create: if isValidId(studentId) &&
+        isValidMarksheet(incoming()) &&
+        incoming().studentId == studentId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/directoryEntries/$(studentId)) &&
+        (
+          isAdmin() ||
+          (
+            hasButtonAccess('marksheet') &&
+            incoming().className in getUserAccessData().marksheetPermissions &&
+            canCreateAllMarks(incoming().className, incoming().marks)
+          )
+        );
+      allow update: if isValidId(studentId) &&
+        isValidMarksheet(incoming()) &&
+        incoming().studentId == existing().studentId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'className', 'marks', 'total', 'hasMarks', 'updatedBy', 'updatedAt'
+        ]) &&
+        (
+          isAdmin() ||
+          (
+            hasButtonAccess('marksheet') &&
+            incoming().className == existing().className &&
+            incoming().className in getUserAccessData().marksheetPermissions &&
+            canUpdateAllMarks(incoming().className, incoming().marks, existing().marks)
+          )
+        );
+      allow delete: if (isAdmin() || hasButtonAccess('addStudent')) && isValidId(studentId);
+    }
+
+    match /userAccess/{accessId} {
+      allow get: if isValidId(accessId) && (
+        isAdmin() ||
+        (hasVerifiedEmailToken() && (resource == null || existing().email == callerEmail()))
+      );
+      allow list: if isAdmin() || (
+        hasVerifiedEmailToken() && existing().email == callerEmail()
+      );
+      allow create: if isAdmin() &&
+        isValidId(accessId) &&
+        isValidUserAccess(incoming()) &&
+        incoming().accessId == accessId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/directoryEntries/$(incoming().studentId));
+      allow update: if isAdmin() &&
+        isValidId(accessId) &&
+        isValidUserAccess(incoming()) &&
+        incoming().accessId == existing().accessId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'studentId', 'email', 'studentName', 'memberId', 'roll',
+          'className', 'photoDataUrl', 'buttons', 'marksheetPermissions',
+          'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(accessId);
+    }
+
+    match /otpSettings/{settingId} {
+      allow get: if isValidId(settingId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+        settingId == 'current' &&
+        isValidOtpSettings(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /studentProfiles/{userId} {
+      allow get: if isValidId(userId) && (
+        isAdmin() ||
+        (isVerifiedUser() && userId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+      allow create: if hasVerifiedEmailToken() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidStudentProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == callerEmail() &&
+        incoming().otpVerified == true &&
+        incoming().submittedOtp == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isDirectoryOwnerByEmail(incoming().studentId) || isDirectoryOwnerByPhone(incoming().studentId));
+      allow update: if isValidId(userId) &&
+        isValidStudentProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            hasVerifiedEmailToken() &&
+            userId == request.auth.uid &&
+            (
+              (
+                incoming().otpVerified == false &&
+                incoming().submittedOtp == '' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'studentId', 'otpVerified', 'submittedOtp', 'updatedAt'
+                ]) &&
+                (isDirectoryOwnerByEmail(incoming().studentId) || isDirectoryOwnerByPhone(incoming().studentId))
+              ) ||
+              (
+                incoming().studentId == existing().studentId &&
+                incoming().otpVerified == true &&
+                incoming().submittedOtp.size() >= 1 &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'otpVerified', 'submittedOtp', 'updatedAt'
+                ]) &&
+                exists(/databases/$(database)/documents/otpSettings/current) &&
+                get(/databases/$(database)/documents/otpSettings/current).data.otpCode == incoming().submittedOtp
+              ) ||
+              (
+                incoming().otpVerified == true &&
+                incoming().submittedOtp == '' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'studentId', 'otpVerified', 'submittedOtp', 'updatedAt'
+                ]) &&
+                isDirectoryOwnerByPhone(incoming().studentId)
+              )
+            )
+          )
+        );
+      allow delete: if (isAdmin() || hasButtonAccess('addStudent')) && isValidId(userId);
+    }
+
+    match /admins/{adminId} {
+      allow get: if isAdmin() && isValidId(adminId);
+      allow list: if false;
+      allow create: if isAdmin() &&
+        isValidId(adminId) &&
+        isValidAdminUser(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

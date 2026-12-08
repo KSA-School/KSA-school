@@ -1,0 +1,625 @@
+{
+  "entities": {
+    "GalleryImage": {
+      "title": "GalleryImage",
+      "description": "A 1200x800 (3:2) school banner image shown in the Student Panel slideshow.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Original filename or display label for the image.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "dataUrl": {
+          "type": "string",
+          "description": "Compressed 1200x800 JPEG data URL of the image.",
+          "minLength": 20,
+          "maxLength": 750000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the image was uploaded."
+        },
+        "uploadedBy": {
+          "type": "string",
+          "description": "UID of the admin who uploaded the image.",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the gallery image is published to the Student Panel."
+        }
+      },
+      "required": ["name", "dataUrl", "createdAt", "uploadedBy", "isPublic"]
+    },
+    "DirectoryEntry": {
+      "title": "DirectoryEntry",
+      "description": "Full teacher or student record managed in the Admin Panel.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Full name of the teacher or student.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "roll": {
+          "type": "string",
+          "description": "Class roll number.",
+          "maxLength": 30
+        },
+        "memberId": {
+          "type": "string",
+          "description": "School-assigned ID shown in the Contact directory.",
+          "maxLength": 40
+        },
+        "className": {
+          "type": "string",
+          "description": "Role or class tier.",
+          "enum": ["শিক্ষক", "প্লে", "নার্সারী", "প্রথম", "দ্বিতীয়", "তৃতীয়", "চতুর্থ", "পঞ্চম"],
+          "maxLength": 30
+        },
+        "fatherName": {
+          "type": "string",
+          "description": "Father's name (admin-only).",
+          "maxLength": 100
+        },
+        "motherName": {
+          "type": "string",
+          "description": "Mother's name (admin-only).",
+          "maxLength": 100
+        },
+        "mobile": {
+          "type": "string",
+          "description": "Mobile contact number.",
+          "maxLength": 30
+        },
+        "gmail": {
+          "type": "string",
+          "description": "Gmail address.",
+          "maxLength": 120
+        },
+        "photoDataUrl": {
+          "type": "string",
+          "description": "Optional 1:1 compressed profile photo data URL.",
+          "maxLength": 150000
+        },
+        "approved": {
+          "type": "boolean",
+          "description": "Whether the entry is approved by an admin."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of the admin who created this record.",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "name",
+        "roll",
+        "memberId",
+        "className",
+        "fatherName",
+        "motherName",
+        "mobile",
+        "gmail",
+        "approved",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ContactEntry": {
+      "title": "ContactEntry",
+      "description": "Approved public contact card shown in the Contact page for teachers and students.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Full name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "roll": {
+          "type": "string",
+          "description": "Roll number.",
+          "maxLength": 30
+        },
+        "memberId": {
+          "type": "string",
+          "description": "School ID.",
+          "maxLength": 40
+        },
+        "className": {
+          "type": "string",
+          "description": "Role or class tier.",
+          "enum": ["শিক্ষক", "প্লে", "নার্সারী", "প্রথম", "দ্বিতীয়", "তৃতীয়", "চতুর্থ", "পঞ্চম"],
+          "maxLength": 30
+        },
+        "mobile": {
+          "type": "string",
+          "description": "Mobile number.",
+          "maxLength": 30
+        },
+        "gmail": {
+          "type": "string",
+          "description": "Gmail address.",
+          "maxLength": 120
+        },
+        "photoDataUrl": {
+          "type": "string",
+          "description": "Optional 1:1 compressed profile photo data URL.",
+          "maxLength": 150000
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the approved contact is published to the Contact directory."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when approved/created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": ["name", "roll", "memberId", "className", "mobile", "gmail", "isPublic", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Direct messaging thread between a user and a school contact.",
+      "type": "object",
+      "properties": {
+        "contactId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "contactName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "contactMemberId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "participantUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "participantName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "participantEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "contactId",
+        "contactName",
+        "contactMemberId",
+        "participantUid",
+        "participantName",
+        "participantEmail",
+        "lastMessagePreview",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A text, image, or voice message inside a conversation.",
+      "type": "object",
+      "properties": {
+        "senderUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["admin", "user"],
+          "maxLength": 20
+        },
+        "type": {
+          "type": "string",
+          "enum": ["text", "image", "voice"],
+          "maxLength": 20
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "mediaDataUrl": {
+          "type": "string",
+          "maxLength": 750000
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["senderUid", "senderName", "senderRole", "type", "text", "mediaDataUrl", "durationSec", "createdAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Registered admin user document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "SubjectMarks": {
+      "title": "SubjectMarks",
+      "description": "Marks for the 9 school subjects (-1 indicates not entered).",
+      "type": "object",
+      "properties": {
+        "bangla": { "type": "number" },
+        "english": { "type": "number" },
+        "math": { "type": "number" },
+        "social": { "type": "number" },
+        "science": { "type": "number" },
+        "religion": { "type": "number" },
+        "grammarBn": { "type": "number" },
+        "grammarEn": { "type": "number" },
+        "drawing": { "type": "number" }
+      },
+      "required": [
+        "bangla",
+        "english",
+        "math",
+        "social",
+        "science",
+        "religion",
+        "grammarBn",
+        "grammarEn",
+        "drawing"
+      ]
+    },
+    "Marksheet": {
+      "title": "Marksheet",
+      "description": "Student marksheet scores managed by admins.",
+      "type": "object",
+      "properties": {
+        "studentId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "className": {
+          "type": "string",
+          "enum": ["প্লে", "নার্সারী", "প্রথম", "দ্বিতীয়", "তৃতীয়", "চতুর্থ", "পঞ্চম"],
+          "maxLength": 30
+        },
+        "marks": {
+          "type": "object",
+          "$ref": "#/entities/SubjectMarks"
+        },
+        "total": {
+          "type": "number"
+        },
+        "hasMarks": {
+          "type": "boolean"
+        },
+        "updatedBy": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "studentId",
+        "className",
+        "marks",
+        "total",
+        "hasMarks",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserAccessButtons": {
+      "title": "UserAccessButtons",
+      "description": "Feature buttons delegated to a student or teacher account.",
+      "type": "object",
+      "properties": {
+        "addStudent": { "type": "boolean" },
+        "contact": { "type": "boolean" },
+        "uploadImage": { "type": "boolean" },
+        "marksheet": { "type": "boolean" }
+      },
+      "required": ["addStudent", "contact", "uploadImage", "marksheet"]
+    },
+    "UserAccess": {
+      "title": "UserAccess",
+      "description": "Delegated Home Page button and marksheet subject permissions keyed by normalized email ID.",
+      "type": "object",
+      "properties": {
+        "accessId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "studentId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "memberId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "roll": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "className": {
+          "type": "string",
+          "enum": ["শিক্ষক", "প্লে", "নার্সারী", "প্রথম", "দ্বিতীয়", "তৃতীয়", "চতুর্থ", "পঞ্চম"],
+          "maxLength": 30
+        },
+        "photoDataUrl": {
+          "type": "string",
+          "maxLength": 150000
+        },
+        "buttons": {
+          "type": "object",
+          "$ref": "#/entities/UserAccessButtons"
+        },
+        "marksheetPermissions": {
+          "type": "object"
+        },
+        "updatedBy": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "accessId",
+        "studentId",
+        "email",
+        "studentName",
+        "memberId",
+        "roll",
+        "className",
+        "buttons",
+        "marksheetPermissions",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentDirectoryIndex": {
+      "title": "StudentDirectoryIndex",
+      "description": "Non-PII class and ID lookup index for students and teachers during sign-in selection.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "roll": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "memberId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "className": {
+          "type": "string",
+          "enum": ["শিক্ষক", "প্লে", "নার্সারী", "প্রথম", "দ্বিতীয়", "তৃতীয়", "চতুর্থ", "পঞ্চম"],
+          "maxLength": 30
+        },
+        "photoDataUrl": {
+          "type": "string",
+          "maxLength": 150000
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "isClaimed": {
+          "type": "boolean"
+        },
+        "isPublicIndex": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "name",
+        "roll",
+        "memberId",
+        "className",
+        "approved",
+        "isClaimed",
+        "isPublicIndex",
+        "updatedAt"
+      ]
+    },
+    "OtpSettings": {
+      "title": "OtpSettings",
+      "description": "Admin-configured OTP code for student login verification (admin-readable only).",
+      "type": "object",
+      "properties": {
+        "otpCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "updatedBy": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["otpCode", "updatedBy", "updatedAt"]
+    },
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "Signed-in user's claimed student ID and server-verified OTP verification state.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "studentId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "otpVerified": {
+          "type": "boolean"
+        },
+        "submittedOtp": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "studentId", "email", "otpVerified", "submittedOtp", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/galleryImages/{imageId}": {
+      "schema": { "$ref": "#/entities/GalleryImage" },
+      "description": "Publicly readable 3:2 banner images managed by admins."
+    },
+    "/directoryEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/DirectoryEntry" },
+      "description": "Admin-only full student and teacher directory records."
+    },
+    "/studentDirectoryIndex/{entryId}": {
+      "schema": { "$ref": "#/entities/StudentDirectoryIndex" },
+      "description": "Non-PII class/ID lookup cards shown after Google login for ID claiming."
+    },
+    "/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/ContactEntry" },
+      "description": "Approved teacher and student contact directory entries visible in Contact page."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Messaging threads between users and contacts."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages belonging to a conversation thread."
+    },
+    "/marksheets/{studentId}": {
+      "schema": { "$ref": "#/entities/Marksheet" },
+      "description": "Admin-managed student subject marksheets keyed by directory entry ID."
+    },
+    "/userAccess/{accessId}": {
+      "schema": { "$ref": "#/entities/UserAccess" },
+      "description": "Delegated access permissions granted by admin to student/teacher Gmail accounts."
+    },
+    "/otpSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/OtpSettings" },
+      "description": "Admin-only OTP secret document used by security rules to verify student OTPs."
+    },
+    "/studentProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Per-UID claimed student ID and OTP verification status."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin role documents keyed by UID."
+    }
+  }
+}

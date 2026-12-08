@@ -1,0 +1,6 @@
+{
+  "name": "স্কুল অ্যাপ",
+  "description": "একটি আধুনিক স্কুল অ্যাপ্লিকেশন।",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
