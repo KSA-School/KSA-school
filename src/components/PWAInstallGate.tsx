@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import {
   CheckCircle2,
   Download,
@@ -9,10 +9,27 @@ import {
   WifiOff,
   Zap,
 } from 'lucide-react';
-import { APP_PUBLIC_URL, usePWAInstall } from '../hooks/usePWAInstall';
+import { APP_PUBLIC_URL, type PWAInstallState } from '../hooks/usePWAInstall';
+import { toBengaliDigits } from '../utils/bengali';
 
 const TRIPLE_TAP_WINDOW_MS = 900;
 const GATE_BYPASS_SESSION_KEY = 'ksa_pwa_gate_bypass_v1';
+const INSTALL_WAIT_ACTUAL_MS = 15000;
+const INSTALL_WAIT_DISPLAY_SECONDS = 10;
+
+const PROGRESS_WIDTH_CLASSES = [
+  'w-0',
+  'w-[10%]',
+  'w-[20%]',
+  'w-[30%]',
+  'w-[40%]',
+  'w-[50%]',
+  'w-[60%]',
+  'w-[70%]',
+  'w-[80%]',
+  'w-[90%]',
+  'w-full',
+] as const;
 
 export function readPwaGateBypass(): boolean {
   try {
@@ -31,13 +48,60 @@ export function writePwaGateBypass(): void {
 }
 
 interface PWAInstallGateProps {
+  pwa: PWAInstallState;
   onBypass: () => void;
 }
 
-export default function PWAInstallGate({ onBypass }: PWAInstallGateProps) {
-  const { isAppInstalled, installStatus, isIOS, install } = usePWAInstall();
+export default function PWAInstallGate({ pwa, onBypass }: PWAInstallGateProps) {
+  const { isAppInstalled, installStatus, isIOS, install } = pwa;
   const [showManualSteps, setShowManualSteps] = useState(false);
+  const [isCountdownRunning, setIsCountdownRunning] = useState(false);
+  const [displaySeconds, setDisplaySeconds] = useState(
+    INSTALL_WAIT_DISPLAY_SECONDS
+  );
   const tapTimestampsRef = useRef<number[]>([]);
+  const countdownTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (countdownTimerRef.current !== null) {
+        window.clearInterval(countdownTimerRef.current);
+      }
+    };
+  }, []);
+
+  const startInstallCountdown = () => {
+    if (countdownTimerRef.current !== null) {
+      window.clearInterval(countdownTimerRef.current);
+    }
+
+    const startMs = Date.now();
+    setDisplaySeconds(INSTALL_WAIT_DISPLAY_SECONDS);
+    setIsCountdownRunning(true);
+
+    countdownTimerRef.current = window.setInterval(() => {
+      const elapsed = Date.now() - startMs;
+      const remainingMs = Math.max(0, INSTALL_WAIT_ACTUAL_MS - elapsed);
+
+      if (remainingMs === 0) {
+        if (countdownTimerRef.current !== null) {
+          window.clearInterval(countdownTimerRef.current);
+          countdownTimerRef.current = null;
+        }
+        setDisplaySeconds(0);
+        setIsCountdownRunning(false);
+        return;
+      }
+
+      const nextDisplay = Math.min(
+        INSTALL_WAIT_DISPLAY_SECONDS,
+        Math.ceil(
+          (remainingMs / INSTALL_WAIT_ACTUAL_MS) * INSTALL_WAIT_DISPLAY_SECONDS
+        )
+      );
+      setDisplaySeconds(nextDisplay);
+    }, 200);
+  };
 
   const handleScreenPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
@@ -63,13 +127,28 @@ export default function PWAInstallGate({ onBypass }: PWAInstallGateProps) {
 
   const handleInstallClick = async () => {
     const result = await install();
+    if (result.started) {
+      startInstallCountdown();
+      return;
+    }
     if (result.needsManualGuide) {
       setShowManualSteps(true);
     }
   };
 
   const installed = isAppInstalled || installStatus === 'installed';
-  const installing = installStatus === 'installing';
+  const showInstalledPage = installed && !isCountdownRunning;
+  const showInstallingCountdown =
+    !showInstalledPage &&
+    (isCountdownRunning || installStatus === 'installing');
+  const progressStep = Math.max(
+    0,
+    Math.min(
+      INSTALL_WAIT_DISPLAY_SECONDS,
+      INSTALL_WAIT_DISPLAY_SECONDS - displaySeconds
+    )
+  );
+  const progressWidthClass = PROGRESS_WIDTH_CLASSES[progressStep] ?? 'w-0';
 
   return (
     <div
@@ -93,7 +172,7 @@ export default function PWAInstallGate({ onBypass }: PWAInstallGateProps) {
               কুড়িঘর শিশু একাডেমী
             </h1>
             <p className="text-sm text-slate-300 leading-relaxed">
-              {installed
+              {showInstalledPage
                 ? 'অ্যাপটি আপনার ফোনে ইন্সটল করা আছে। ব্যবহার করতে নিচের বাটন থেকে অ্যাপটি ওপেন করুন।'
                 : 'অ্যাপটি ব্যবহার করতে প্রথমে আপনার ডিভাইসে অ্যাপ আকারে ইন্সটল (ডাউনলোড) করুন।'}
             </p>
@@ -101,7 +180,7 @@ export default function PWAInstallGate({ onBypass }: PWAInstallGateProps) {
         </div>
 
         {/* Highlights */}
-        {!installed && (
+        {!showInstalledPage && (
           <div className="w-full space-y-2.5 text-left">
             <div className="flex items-center gap-3 rounded-2xl bg-white/[0.05] border border-white/10 px-3.5 py-2.5">
               <span className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">
@@ -133,7 +212,7 @@ export default function PWAInstallGate({ onBypass }: PWAInstallGateProps) {
         )}
 
         {/* Primary Action */}
-        {installed ? (
+        {showInstalledPage ? (
           <div className="w-full space-y-3">
             <div className="flex items-center justify-center gap-2 text-emerald-300 text-sm font-medium">
               <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
@@ -156,13 +235,29 @@ export default function PWAInstallGate({ onBypass }: PWAInstallGateProps) {
               আইকনে চাপ দিয়ে অ্যাপটি খুলুন।
             </p>
           </div>
-        ) : installing ? (
+        ) : showInstallingCountdown ? (
           <div
             role="status"
-            className="w-full min-h-[50px] rounded-2xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 font-semibold text-sm inline-flex items-center justify-center gap-2.5"
+            aria-live="polite"
+            className="w-full rounded-2xl bg-emerald-500/15 border border-emerald-400/30 px-4 py-3.5 text-emerald-100 flex flex-col gap-2.5"
           >
-            <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-            <span>অ্যাপ ইন্সটল হচ্ছে...</span>
+            <div className="flex items-center justify-between gap-3">
+              <span className="inline-flex items-center gap-2 text-sm font-semibold text-emerald-200">
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                <span>অ্যাপ ইন্সটল হচ্ছে...</span>
+              </span>
+              <span className="inline-flex items-center justify-center rounded-lg bg-emerald-500/25 border border-emerald-400/40 px-2.5 py-0.5 text-sm font-bold text-emerald-200 tabular-nums">
+                {toBengaliDigits(displaySeconds)} সেকেন্ড
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <div
+                className={`h-full rounded-full bg-emerald-400 transition-all duration-700 ease-out ${progressWidthClass}`}
+              />
+            </div>
+            <p className="text-[11px] text-emerald-200/80 text-left">
+              অনুগ্রহ করে অপেক্ষা করুন, ডাউনলোড ও সেটআপ সম্পন্ন হচ্ছে...
+            </p>
           </div>
         ) : (
           <button
@@ -176,7 +271,7 @@ export default function PWAInstallGate({ onBypass }: PWAInstallGateProps) {
         )}
 
         {/* Manual Instructions when browser doesn't expose install prompt */}
-        {!installed && (showManualSteps || isIOS) && (
+        {!showInstalledPage && !showInstallingCountdown && (showManualSteps || isIOS) && (
           <div className="w-full rounded-2xl bg-black/30 border border-white/10 p-4 text-left text-xs text-slate-200 leading-relaxed space-y-2">
             <p className="font-semibold text-white">
               ম্যানুয়ালি ইন্সটল করার নিয়ম:

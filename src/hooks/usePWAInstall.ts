@@ -165,7 +165,7 @@ export function usePWAInstall() {
         } catch {
           // ignore
         }
-      }, 4500);
+      }, 15000);
       return { started: true, needsManualGuide: false };
     }
 
@@ -181,6 +181,8 @@ export function usePWAInstall() {
     install,
   };
 }
+
+export type PWAInstallState = ReturnType<typeof usePWAInstall>;
 
 export function useOnlineStatus() {
   const [isOnline, setIsOnline] = useState(

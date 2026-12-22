@@ -4,7 +4,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, GraduationCap, Menu, X } from 'lucide-react';
+import { ArrowLeft, GraduationCap, Loader2, Menu, X } from 'lucide-react';
 import AdminPanel, { type AdminSubPage } from './components/AdminPanel';
 import AiChatPage from './components/AiChatPage';
 import BookDistributionNoticeModal, {
@@ -150,15 +150,76 @@ async function exitAppFullscreen(): Promise<void> {
   }
 }
 
+const KSA_BOOT_SPLASH_MS = 2600;
+
+function KsaBootSplash() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-label="কুড়িঘর শিশু একাডেমী লোড হচ্ছে"
+      className="min-h-screen w-full bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 text-white flex flex-col items-center justify-center px-6 py-10 select-none"
+    >
+      <div className="flex flex-col items-center text-center gap-5 max-w-xs">
+        <div className="relative">
+          <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-[28px] bg-white p-2.5 shadow-[0_24px_60px_-10px_rgba(16,185,129,0.45)] ring-1 ring-white/25 flex items-center justify-center">
+            <img
+              src="/pwa-192x192.png"
+              alt="KSA - কুড়িঘর শিশু একাডেমী"
+              draggable={false}
+              className="w-full h-full object-contain rounded-2xl"
+            />
+          </div>
+          <span className="-bottom-2.5 left-1/2 -translate-x-1/2 absolute px-2.5 py-0.5 rounded-md bg-emerald-500 text-slate-950 text-[11px] font-extrabold tracking-widest uppercase shadow-md">
+            KSA
+          </span>
+        </div>
+
+        <div className="space-y-1.5 pt-1">
+          <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-white">
+            কুড়িঘর শিশু একাডেমী
+          </h1>
+          <p className="text-xs sm:text-sm text-emerald-200/80 tracking-wide">
+            কুড়িঘর, নবীনগর, ব্রাহ্মণবাড়িয়া
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 text-xs text-slate-300/90 pt-2">
+          <Loader2
+            className="w-4 h-4 animate-spin text-emerald-400"
+            aria-hidden="true"
+          />
+          <span>অ্যাপ চালু হচ্ছে...</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
-  const { isStandalone } = usePWAInstall();
+  const pwa = usePWAInstall();
+  const [showBootSplash, setShowBootSplash] = useState<boolean>(true);
   const [gateBypassed, setGateBypassed] = useState<boolean>(() =>
     readPwaGateBypass()
   );
 
-  if (!isStandalone && !gateBypassed) {
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setShowBootSplash(false);
+    }, KSA_BOOT_SPLASH_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  if (showBootSplash) {
+    return <KsaBootSplash />;
+  }
+
+  if (!pwa.isStandalone && !gateBypassed) {
     return (
       <PWAInstallGate
+        pwa={pwa}
         onBypass={() => {
           setGateBypassed(true);
           void enterAppFullscreen();
