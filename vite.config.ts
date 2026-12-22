@@ -26,7 +26,7 @@ export default defineConfig(() => {
           related_applications: [
             {
               platform: 'webapp',
-              url: 'https://ksa-school.h2097909.workers.dev/manifest.webmanifest',
+              url: 'https://kurighar-shishu-academy.pages.dev/manifest.webmanifest',
             },
           ],
           icons: [

@@ -199,7 +199,7 @@ export function PWAInstallFloatingButton() {
                     rel="noopener noreferrer"
                     className="font-semibold text-slate-800 underline"
                   >
-                    ksa-school.h2097909.workers.dev
+                    kurighar-shishu-academy.pages.dev
                   </a>{' '}
                   ব্রাউজারে খুলে ইন্সটল করুন।
                 </p>

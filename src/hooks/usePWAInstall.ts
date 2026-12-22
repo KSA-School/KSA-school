@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export const APP_PUBLIC_URL = 'https://ksa-school.h2097909.workers.dev/';
+export const APP_PUBLIC_URL = 'https://kurighar-shishu-academy.pages.dev';
 const INSTALLED_STORAGE_KEY = 'ksa_pwa_installed_v1';
 
 interface BeforeInstallPromptEvent extends Event {
