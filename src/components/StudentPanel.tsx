@@ -1,41 +1,21 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { Camera, Image as ImageIcon, Phone, Settings, Trophy } from 'lucide-react';
-import {
-  getUserProfileDisplayName,
-  type UserProfile,
-  type UserProfileSlotId,
-} from '../types/directory';
 import type { GalleryImage } from '../types/gallery';
-import { toBengaliDigits } from '../utils/bengali';
 import { PWAInstallFloatingButton } from './PWAInstallButton';
 import ResultCountdownBanner from './ResultCountdownBanner';
 
 interface StudentPanelProps {
   images: GalleryImage[];
-  profiles: UserProfile[];
-  activeUserId: UserProfileSlotId;
   showCountdownBanner?: boolean;
-  onSelectUser: (id: UserProfileSlotId) => void;
   onOpenContact: () => void;
   onOpenQuiz: () => void;
   onOpenPosts: () => void;
   onOpenSettings: () => void;
 }
 
-const SLOT_AVATAR_STYLES = [
-  'bg-sky-600 text-white',
-  'bg-emerald-600 text-white',
-  'bg-violet-600 text-white',
-  'bg-amber-600 text-white',
-  'bg-rose-600 text-white',
-] as const;
-
 export default function StudentPanel({
   images,
-  profiles,
-  activeUserId,
   showCountdownBanner = true,
-  onSelectUser,
   onOpenContact,
   onOpenQuiz,
   onOpenPosts,
@@ -131,9 +111,6 @@ export default function StudentPanel({
     }
     setIsPaused(false);
   };
-
-  const activeProfile =
-    profiles.find((p) => p.id === activeUserId) ?? profiles[0];
 
   return (
     <section
@@ -272,69 +249,6 @@ export default function StudentPanel({
             সেটিংস
           </span>
         </button>
-      </div>
-
-      {/* Compact 5 User Selector */}
-      <div className="mt-auto w-full max-w-[780px] bg-white border border-slate-200 rounded-2xl p-2.5 sm:p-3 shadow-[0_4px_14px_-4px_rgba(15,23,42,0.08)]">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-2 px-1">
-          <span className="text-[11px] font-semibold text-slate-500">
-            ব্যবহারকারী নির্বাচন
-          </span>
-          {activeProfile && (
-            <span className="text-[11px] font-semibold text-slate-800 tabular-nums">
-              {getUserProfileDisplayName(activeProfile)}
-              {activeProfile.roll ? ` · রোল ${activeProfile.roll}` : ''}
-              {activeProfile.className ? ` · ${activeProfile.className}` : ''}
-            </span>
-          )}
-        </div>
-
-        <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
-          {profiles.map((profile, idx) => {
-            const isActive = profile.id === activeUserId;
-            const displayName = getUserProfileDisplayName(profile);
-            const avatarStyle =
-              SLOT_AVATAR_STYLES[idx % SLOT_AVATAR_STYLES.length];
-            const avatarLetter = profile.name.trim()
-              ? profile.name.trim().charAt(0)
-              : toBengaliDigits(profile.slotNumber);
-
-            return (
-              <button
-                key={profile.id}
-                type="button"
-                onClick={() => onSelectUser(profile.id)}
-                aria-pressed={isActive}
-                aria-label={`${displayName} হিসেবে ব্যবহার করুন`}
-                className={`flex flex-col items-center justify-center gap-1 px-1 py-2 rounded-xl border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 ${
-                  isActive
-                    ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
-                    : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100 hover:border-slate-300'
-                }`}
-              >
-                {profile.photoDataUrl ? (
-                  <img
-                    src={profile.photoDataUrl}
-                    alt={displayName}
-                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover border border-white/40 shrink-0"
-                  />
-                ) : (
-                  <span
-                    className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full text-xs sm:text-sm font-bold flex items-center justify-center shrink-0 ${
-                      isActive ? 'bg-white text-slate-900' : avatarStyle
-                    }`}
-                  >
-                    {avatarLetter}
-                  </span>
-                )}
-
-                <span className="text-[11px] font-semibold truncate max-w-full leading-tight">
-                  {displayName}
-                </span>
-              </button>
-            );
-          })}
-        </div>
       </div>
 
       <PWAInstallFloatingButton />

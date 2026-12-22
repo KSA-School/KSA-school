@@ -13,7 +13,6 @@ import { compressAvatarImage } from '../utils/chatMedia';
 interface UserSettingsViewProps {
   profiles: UserProfile[];
   activeUserId: UserProfileSlotId;
-  onSelectUser: (id: UserProfileSlotId) => void;
   onSaveProfile: (params: {
     id: UserProfileSlotId;
     name: string;
@@ -27,18 +26,9 @@ interface UserSettingsViewProps {
   }) => Promise<void>;
 }
 
-const SLOT_BADGE_COLORS = [
-  'bg-sky-600 text-white',
-  'bg-emerald-600 text-white',
-  'bg-violet-600 text-white',
-  'bg-amber-600 text-white',
-  'bg-rose-600 text-white',
-] as const;
-
 export default function UserSettingsView({
   profiles,
   activeUserId,
-  onSelectUser,
   onSaveProfile,
 }: UserSettingsViewProps) {
   const selectedProfile =
@@ -157,59 +147,6 @@ export default function UserSettingsView({
         <span className="text-xs sm:text-sm font-medium text-slate-500">
           সক্রিয়: {getUserProfileDisplayName(selectedProfile)}
         </span>
-      </div>
-
-      {/* 5 User Switcher inside Settings */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 shadow-xs">
-        <p className="text-xs font-medium text-slate-500 mb-2.5 px-1">
-          ব্যবহারকারী নির্বাচন করুন (১ – ৫)
-        </p>
-        <div className="grid grid-cols-5 gap-2">
-          {profiles.map((profile, idx) => {
-            const isSelected = profile.id === selectedProfile.id;
-            const label = getUserProfileDisplayName(profile);
-            const badgeColor =
-              SLOT_BADGE_COLORS[idx % SLOT_BADGE_COLORS.length];
-
-            return (
-              <button
-                key={profile.id}
-                type="button"
-                onClick={() => {
-                  onSelectUser(profile.id);
-                  setFeedback(null);
-                }}
-                aria-pressed={isSelected}
-                className={`flex flex-col items-center gap-1.5 p-2 rounded-xl border transition-all cursor-pointer ${
-                  isSelected
-                    ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
-                    : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                {profile.photoDataUrl ? (
-                  <img
-                    src={profile.photoDataUrl}
-                    alt={label}
-                    className="w-8 h-8 rounded-full object-cover border border-white/40 shrink-0"
-                  />
-                ) : (
-                  <span
-                    className={`w-8 h-8 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${
-                      isSelected ? 'bg-white text-slate-900' : badgeColor
-                    }`}
-                  >
-                    {profile.name.trim()
-                      ? profile.name.trim().charAt(0)
-                      : toBengaliDigits(profile.slotNumber)}
-                  </span>
-                )}
-                <span className="text-[11px] font-semibold truncate max-w-full">
-                  {label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
       </div>
 
       {/* User Info Form */}

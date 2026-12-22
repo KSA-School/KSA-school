@@ -922,10 +922,7 @@ function SchoolApp() {
         {activePage === 'student' && (
           <StudentPanel
             images={galleryImages}
-            profiles={userProfiles}
-            activeUserId={activeUserId}
             showCountdownBanner={showCountdownBanner}
-            onSelectUser={handleSelectUser}
             onOpenContact={() => openContactFrom('student')}
             onOpenQuiz={() => navigateTo('student-quiz')}
             onOpenPosts={() => navigateTo('student-posts')}
@@ -972,7 +969,6 @@ function SchoolApp() {
             <UserSettingsView
               profiles={userProfiles}
               activeUserId={activeUserId}
-              onSelectUser={handleSelectUser}
               onSaveProfile={handleSaveUserProfile}
             />
           </div>
@@ -985,6 +981,9 @@ function SchoolApp() {
             onAddImages={handleAddImages}
             onRemoveImage={handleRemoveImage}
             activeUser={activeUserProfile}
+            profiles={userProfiles}
+            activeUserId={activeUserId}
+            onSelectUser={handleSelectUser}
             photoPosts={photoPosts}
             videoPosts={videoPosts}
             onCreatePost={createPhotoPostInFirestore}
