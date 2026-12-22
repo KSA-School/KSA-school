@@ -14,8 +14,8 @@ import { toBengaliDigits } from '../utils/bengali';
 
 const TRIPLE_TAP_WINDOW_MS = 900;
 const GATE_BYPASS_SESSION_KEY = 'ksa_pwa_gate_bypass_v1';
-const INSTALL_WAIT_ACTUAL_MS = 15000;
-const INSTALL_WAIT_DISPLAY_SECONDS = 10;
+const INSTALL_WAIT_ACTUAL_MS = 30000;
+const INSTALL_WAIT_DISPLAY_SECONDS = 30;
 
 const PROGRESS_WIDTH_CLASSES = [
   'w-0',
@@ -30,6 +30,125 @@ const PROGRESS_WIDTH_CLASSES = [
   'w-[90%]',
   'w-full',
 ] as const;
+
+const CODE_RAIN_CHARS =
+  '01{}[]()<>/=+-*#@$;:&_KSA0123456789ABCDEF';
+
+function FallingCodeRain() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const fontSize = 15;
+    let width = 0;
+    let height = 0;
+    let drops: number[] = [];
+    let speeds: number[] = [];
+
+    const setupGrid = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = canvas.clientWidth || window.innerWidth;
+      height = canvas.clientHeight || window.innerHeight;
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const columns = Math.max(12, Math.floor(width / fontSize));
+      const rowsCount = Math.ceil(height / fontSize);
+      drops = Array.from({ length: columns }, () =>
+        Math.floor(Math.random() * -rowsCount)
+      );
+      speeds = Array.from({ length: columns }, () =>
+        0.75 + Math.random() * 0.85
+      );
+
+      ctx.fillStyle = 'rgba(2, 6, 23, 1)';
+      ctx.fillRect(0, 0, width, height);
+    };
+
+    setupGrid();
+    window.addEventListener('resize', setupGrid);
+
+    const reducedMotion = window.matchMedia(
+      '(prefers-reduced-motion: reduce)'
+    ).matches;
+
+    const drawStep = () => {
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.16)';
+      ctx.fillRect(0, 0, width, height);
+
+      ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+
+      for (let i = 0; i < drops.length; i += 1) {
+        const yIdx = Math.floor(drops[i]);
+        const x = i * fontSize;
+        const y = yIdx * fontSize;
+
+        if (y >= 0 && y <= height + fontSize) {
+          const ch =
+            CODE_RAIN_CHARS[Math.floor(Math.random() * CODE_RAIN_CHARS.length)];
+          const isBrightLead = Math.random() > 0.25;
+          ctx.fillStyle = isBrightLead ? '#a7f3d0' : '#34d399';
+          ctx.fillText(ch, x, y);
+
+          if (y - fontSize >= 0) {
+            const trailChar =
+              CODE_RAIN_CHARS[
+                Math.floor(Math.random() * CODE_RAIN_CHARS.length)
+              ];
+            ctx.fillStyle = 'rgba(16, 185, 129, 0.72)';
+            ctx.fillText(trailChar, x, y - fontSize);
+          }
+        }
+
+        drops[i] += speeds[i];
+        if (drops[i] * fontSize > height && Math.random() > 0.94) {
+          drops[i] = Math.floor(Math.random() * -14);
+        }
+      }
+    };
+
+    if (reducedMotion) {
+      for (let n = 0; n < 35; n += 1) {
+        drawStep();
+      }
+      return () => {
+        window.removeEventListener('resize', setupGrid);
+      };
+    }
+
+    let rafId = 0;
+    let lastFrameTime = 0;
+    const frameInterval = 42;
+
+    const tick = (now: number) => {
+      if (now - lastFrameTime >= frameInterval) {
+        lastFrameTime = now;
+        drawStep();
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', setupGrid);
+    };
+  }, []);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      className="fixed inset-0 w-full h-full pointer-events-none opacity-85"
+    />
+  );
+}
 
 export function readPwaGateBypass(): boolean {
   try {
@@ -144,8 +263,12 @@ export default function PWAInstallGate({ pwa, onBypass }: PWAInstallGateProps) {
   const progressStep = Math.max(
     0,
     Math.min(
-      INSTALL_WAIT_DISPLAY_SECONDS,
-      INSTALL_WAIT_DISPLAY_SECONDS - displaySeconds
+      10,
+      Math.round(
+        ((INSTALL_WAIT_DISPLAY_SECONDS - displaySeconds) /
+          INSTALL_WAIT_DISPLAY_SECONDS) *
+          10
+      )
     )
   );
   const progressWidthClass = PROGRESS_WIDTH_CLASSES[progressStep] ?? 'w-0';
@@ -153,9 +276,17 @@ export default function PWAInstallGate({ pwa, onBypass }: PWAInstallGateProps) {
   return (
     <div
       onPointerDown={handleScreenPointerDown}
-      className="min-h-screen w-full bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 text-white flex flex-col items-center justify-center px-5 py-10 select-none overflow-y-auto"
+      className="relative min-h-screen w-full bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 text-white flex flex-col items-center justify-center px-5 py-10 select-none overflow-y-auto"
     >
-      <div className="w-full max-w-sm rounded-3xl bg-white/[0.06] border border-white/15 backdrop-blur-xl p-6 sm:p-7 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.65)] flex flex-col items-center text-center gap-6">
+      {showInstallingCountdown && <FallingCodeRain />}
+
+      <div
+        className={`relative z-10 w-full max-w-sm rounded-3xl border backdrop-blur-xl p-6 sm:p-7 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.65)] flex flex-col items-center text-center gap-6 transition-colors ${
+          showInstallingCountdown
+            ? 'bg-slate-950/80 border-emerald-400/30'
+            : 'bg-white/[0.06] border-white/15'
+        }`}
+      >
         {/* School Emblem & Title */}
         <div className="flex flex-col items-center gap-3.5">
           <div className="w-20 h-20 rounded-[22px] bg-white p-2 shadow-lg ring-1 ring-white/20 flex items-center justify-center">

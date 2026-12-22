@@ -175,7 +175,7 @@ export function usePWAInstall() {
         } catch {
           // ignore
         }
-      }, 15000);
+      }, 30000);
       return { started: true, needsManualGuide: false };
     }
 
