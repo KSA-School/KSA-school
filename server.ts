@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -338,10 +339,88 @@ function cleanupExpiredMaps(): void {
   }
 }
 
+const AI_MODEL = 'gemini-helium';
+const AI_MAX_HISTORY = 20;
+const AI_MAX_MESSAGE_CHARS = 6000;
+const AI_SYSTEM_INSTRUCTION_BASE =
+  'তুমি "কুড়িঘর শিশু একাডেমী" (Kurighor Shishu Academy)-এর একজন বন্ধুত্বপূর্ণ, ধৈর্যশীল ও সহায়ক AI শিক্ষক ও সহকারী। ' +
+  'শিক্ষার্থী, অভিভাবক ও শিক্ষকদের পড়াশোনা (বাংলা, ইংরেজি, গণিত, বিজ্ঞান, সাধারণ জ্ঞান, রচনা, অনুচ্ছেদ) ও যেকোনো প্রশ্নে সহজ, নির্ভুল ও প্রাঞ্জল উত্তর দাও। ' +
+  'ব্যবহারকারী বাংলায় প্রশ্ন করলে স্বাভাবিক ও সুন্দর বাংলায় উত্তর দাও; ইংরেজিতে প্রশ্ন করলে ইংরেজিতে উত্তর দাও। ' +
+  'উত্তর অযথা দীর্ঘ না করে পরিষ্কার পয়েন্ট ও সহজ উদাহরণসহ গুছিয়ে উপস্থাপন করো।';
+
+function mapGeminiError(err: unknown): {
+  status: number;
+  code: string;
+  message: string;
+} {
+  const rawMessage = err instanceof Error ? err.message : String(err ?? '');
+  const lower = rawMessage.toLowerCase();
+  const statusHint =
+    typeof (err as { status?: unknown })?.status === 'number'
+      ? (err as { status: number }).status
+      : 0;
+
+  if (
+    statusHint === 400 &&
+    (lower.includes('api_key_invalid') || lower.includes('api key'))
+  ) {
+    return {
+      status: 400,
+      code: 'GEMINI_API_KEY_INVALID',
+      message:
+        'Gemini API কী সঠিক নয়। Settings > Secrets-এ গিয়ে সঠিক GEMINI_API_KEY দিন।',
+    };
+  }
+  if (
+    statusHint === 403 ||
+    lower.includes('permission_denied') ||
+    lower.includes('api key')
+  ) {
+    return {
+      status: 403,
+      code: 'GEMINI_PERMISSION_DENIED',
+      message:
+        'Gemini API ব্যবহারের অনুমতি মেলেনি। Settings > Secrets-এ GEMINI_API_KEY যাচাই করুন।',
+    };
+  }
+  if (
+    statusHint === 429 ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota')
+  ) {
+    return {
+      status: 429,
+      code: 'GEMINI_QUOTA_EXCEEDED',
+      message:
+        'এই মুহূর্তে Gemini API-এর সীমা অতিক্রম হয়েছে। একটু পরে আবার চেষ্টা করুন অথবা Settings > Secrets-এ বিলিং-যুক্ত API কী ব্যবহার করুন।',
+    };
+  }
+  if (statusHint === 404 || lower.includes('not_found')) {
+    return {
+      status: 404,
+      code: 'GEMINI_MODEL_NOT_FOUND',
+      message: 'নির্বাচিত Gemini মডেলটি পাওয়া যায়নি। পরে আবার চেষ্টা করুন।',
+    };
+  }
+  return {
+    status: 502,
+    code: 'GEMINI_UPSTREAM_ERROR',
+    message: 'AI উত্তর তৈরি করতে সমস্যা হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।',
+  };
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '16kb' }));
+  const authJsonParser = express.json({ limit: '16kb' });
+  const aiJsonParser = express.json({ limit: '256kb' });
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith('/api/ai/')) {
+      aiJsonParser(req, res, next);
+      return;
+    }
+    authJsonParser(req, res, next);
+  });
 
   const cleanupTimer = setInterval(cleanupExpiredMaps, 5 * 60 * 1000);
   cleanupTimer.unref();
@@ -630,6 +709,134 @@ async function startServer() {
       buildSessionCookie(token, req, SESSION_COOKIE_MAX_AGE_SEC)
     );
     res.json({ user: { phoneE164: verified.phoneE164 } });
+  });
+
+  app.post('/api/ai/chat', async (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`ai-chat:${ip}`, 30, 60 * 1000)) {
+      res.status(429).json({
+        error: 'অনেক দ্রুত অনুরোধ পাঠানো হচ্ছে। একটু পরে আবার চেষ্টা করুন।',
+        code: 'AI_RATE_LIMITED',
+      });
+      return;
+    }
+
+    const apiKey = (process.env.GEMINI_API_KEY ?? '').trim();
+    if (!apiKey) {
+      res.status(503).json({
+        error:
+          'Gemini API কী এখনো সেট করা হয়নি। Settings > Secrets-এ GEMINI_API_KEY যোগ করুন।',
+        code: 'GEMINI_KEY_MISSING',
+      });
+      return;
+    }
+
+    const rawMessages = req.body?.messages;
+    if (!Array.isArray(rawMessages) || rawMessages.length === 0) {
+      res.status(400).json({ error: 'অনুগ্রহ করে বৈধ মেসেজ পাঠান।' });
+      return;
+    }
+
+    const messages = rawMessages
+      .slice(-AI_MAX_HISTORY)
+      .map((item: unknown) => {
+        if (!item || typeof item !== 'object') return null;
+        const role = (item as { role?: unknown }).role;
+        const text = (item as { text?: unknown }).text;
+        if (role !== 'user' && role !== 'assistant') return null;
+        if (typeof text !== 'string') return null;
+        const cleanText = text.trim();
+        if (!cleanText || cleanText.length > AI_MAX_MESSAGE_CHARS) return null;
+        return { role, text: cleanText } as { role: 'user' | 'assistant'; text: string };
+      })
+      .filter((item): item is { role: 'user' | 'assistant'; text: string } => item !== null);
+
+    if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
+      res.status(400).json({ error: 'অনুগ্রহ করে বৈধ প্রশ্ন লিখুন।' });
+      return;
+    }
+
+    const userName =
+      typeof req.body?.userName === 'string' && req.body.userName.trim()
+        ? req.body.userName.trim().slice(0, 80)
+        : '';
+    const systemInstruction = userName
+      ? `${AI_SYSTEM_INSTRUCTION_BASE} বর্তমান ব্যবহারকারীর নাম: ${userName}।`
+      : AI_SYSTEM_INSTRUCTION_BASE;
+
+    const input =
+      messages.length === 1
+        ? messages[0].text
+        : messages.map((msg) => ({
+            type:
+              msg.role === 'user'
+                ? ('user_input' as const)
+                : ('model_output' as const),
+            content: [{ type: 'text' as const, text: msg.text }],
+          }));
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+
+    let clientClosed = false;
+    req.on('close', () => {
+      clientClosed = true;
+    });
+
+    try {
+      const stream = await ai.interactions.create({
+        model: AI_MODEL,
+        input,
+        system_instruction: systemInstruction,
+        stream: true,
+        store: false,
+      });
+
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+
+      try {
+        for await (const event of stream) {
+          if (clientClosed) break;
+          if (
+            event.event_type === 'step.delta' &&
+            event.delta.type === 'text' &&
+            event.delta.text
+          ) {
+            res.write(
+              `data: ${JSON.stringify({ delta: event.delta.text })}\n\n`
+            );
+          }
+        }
+        if (!clientClosed) {
+          res.write('data: {"done":true}\n\n');
+        }
+      } catch (streamErr) {
+        if (!clientClosed) {
+          const mapped = mapGeminiError(streamErr);
+          res.write(
+            `data: ${JSON.stringify({
+              error: mapped.message,
+              code: mapped.code,
+            })}\n\n`
+          );
+        }
+      } finally {
+        if (!clientClosed) {
+          res.end();
+        }
+      }
+    } catch (err) {
+      const mapped = mapGeminiError(err);
+      res.status(mapped.status).json({
+        error: mapped.message,
+        code: mapped.code,
+      });
+    }
   });
 
   if (!IS_PROD) {

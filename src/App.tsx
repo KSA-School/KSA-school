@@ -4,8 +4,9 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, GraduationCap, Menu, X } from 'lucide-react';
+import { ArrowLeft, GraduationCap, Menu, Sparkles, X } from 'lucide-react';
 import AdminPanel, { type AdminSubPage } from './components/AdminPanel';
+import AiChatPage from './components/AiChatPage';
 import ChatView from './components/ChatView';
 import ContactPage from './components/ContactPage';
 import FloatingBottomNav, {
@@ -85,7 +86,8 @@ type PageView =
   | 'contact'
   | 'student-quiz'
   | 'student-posts'
-  | 'student-settings';
+  | 'student-settings'
+  | 'ai-chat';
 
 const ACTIVE_USER_STORAGE_KEY = 'ksa_active_user_slot';
 
@@ -165,6 +167,7 @@ function SchoolApp() {
   const [contactReturnTo, setContactReturnTo] = useState<'student' | 'admin'>(
     'student'
   );
+  const [aiReturnTo, setAiReturnTo] = useState<PageView>('student');
   const [activeChatContact, setActiveChatContact] =
     useState<ContactEntry | null>(null);
   const [adminSubPage, setAdminSubPage] = useState<AdminSubPage>('dashboard');
@@ -790,9 +793,25 @@ function SchoolApp() {
     setMenuOpen(false);
   };
 
+  const openAiChat = useCallback(() => {
+    fullscreenPausedByHomeRef.current = false;
+    void enterAppFullscreen();
+    setAiReturnTo((prevReturn) =>
+      activePage === 'ai-chat' ? prevReturn : activePage
+    );
+    setActiveChatContact(null);
+    setIsFeedOverlayOpen(false);
+    setActivePage('ai-chat');
+    setMenuOpen(false);
+  }, [activePage]);
+
   const handleHeaderLeftClick = () => {
     setMenuOpen(false);
     if (!canGoBack) return;
+    if (activePage === 'ai-chat') {
+      setActivePage(aiReturnTo === 'ai-chat' ? 'student' : aiReturnTo);
+      return;
+    }
     if (activePage === 'contact') {
       if (activeChatContact) {
         setActiveChatContact(null);
@@ -952,14 +971,30 @@ function SchoolApp() {
               )}
             </button>
 
-            <span className="text-xl sm:text-2xl md:text-[26px] font-bold tracking-tight text-slate-900 text-center whitespace-nowrap truncate">
+            <span className="text-[17px] sm:text-2xl md:text-[26px] font-bold tracking-tight text-slate-900 text-center whitespace-nowrap truncate">
               কুড়িঘর শিশু একাডেমী
             </span>
 
             <div
-              className="relative justify-self-end shrink-0 min-w-[44px] flex justify-end"
+              className="relative justify-self-end shrink-0 flex items-center gap-1 sm:gap-1.5"
               ref={menuContainerRef}
             >
+              <button
+                type="button"
+                onClick={openAiChat}
+                aria-label="AI চ্যাট"
+                aria-current={activePage === 'ai-chat' ? 'page' : undefined}
+                title="AI সহকারী"
+                className={`inline-flex items-center justify-center gap-1.5 h-11 px-2.5 sm:px-3.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 ${
+                  activePage === 'ai-chat'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-800 hover:bg-slate-200'
+                }`}
+              >
+                <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>AI</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setMenuOpen((prev) => !prev)}
@@ -1060,7 +1095,11 @@ function SchoolApp() {
             onOpenQuiz={() => navigateTo('student-quiz')}
             onOpenPosts={() => navigateTo('student-posts')}
             onOpenSettings={() => navigateTo('student-settings')}
+            onOpenAi={openAiChat}
           />
+        )}
+        {activePage === 'ai-chat' && (
+          <AiChatPage activeUser={activeUserProfile} />
         )}
         {activePage === 'student-quiz' && (
           <div className="flex-1 w-full pb-24">

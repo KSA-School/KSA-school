@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { Camera, Image as ImageIcon, Phone, Settings, Trophy } from 'lucide-react';
+import {
+  Camera,
+  ChevronRight,
+  Image as ImageIcon,
+  Phone,
+  Settings,
+  Sparkles,
+  Trophy,
+} from 'lucide-react';
 import type { GalleryImage } from '../types/gallery';
 import { PWAInstallFloatingButton } from './PWAInstallButton';
 
@@ -9,6 +17,7 @@ interface StudentPanelProps {
   onOpenQuiz: () => void;
   onOpenPosts: () => void;
   onOpenSettings: () => void;
+  onOpenAi: () => void;
 }
 
 export default function StudentPanel({
@@ -17,6 +26,7 @@ export default function StudentPanel({
   onOpenQuiz,
   onOpenPosts,
   onOpenSettings,
+  onOpenAi,
 }: StudentPanelProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
@@ -244,6 +254,31 @@ export default function StudentPanel({
           </span>
         </button>
       </div>
+
+      {/* Dedicated Gemini AI Chat Button */}
+      <button
+        type="button"
+        onClick={onOpenAi}
+        className="w-full max-w-[560px] bg-white border border-slate-200/90 hover:border-slate-300 rounded-2xl px-4 py-3.5 shadow-xs hover:shadow-sm flex items-center justify-between gap-3 transition-all active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+      >
+        <div className="flex items-center gap-3.5 min-w-0 text-left">
+          <span className="w-11 h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+            <Sparkles className="w-5 h-5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <span className="block text-sm sm:text-base font-bold text-slate-900 truncate">
+              AI সহকারী চ্যাট
+            </span>
+            <span className="block text-xs text-slate-500 truncate mt-0.5">
+              পড়াশোনা ও যেকোনো প্রশ্নে Gemini AI-এর সাথে কথা বলুন
+            </span>
+          </div>
+        </div>
+        <ChevronRight
+          className="w-5 h-5 text-slate-400 shrink-0"
+          aria-hidden="true"
+        />
+      </button>
 
       <PWAInstallFloatingButton />
     </section>
