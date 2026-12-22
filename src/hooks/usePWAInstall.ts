@@ -23,9 +23,15 @@ export type PWAInstallStatus = 'idle' | 'installing' | 'installed';
 
 function detectStandalone(): boolean {
   if (typeof window === 'undefined') return false;
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element | null;
+  };
   const nav = window.navigator as NavigatorWithPWA;
   return (
     window.matchMedia('(display-mode: standalone)').matches ||
+    window.matchMedia('(display-mode: fullscreen)').matches ||
+    window.matchMedia('(display-mode: minimal-ui)').matches ||
+    Boolean(doc.fullscreenElement || doc.webkitFullscreenElement) ||
     nav.standalone === true
   );
 }
@@ -63,19 +69,21 @@ export function usePWAInstall() {
   const installFallbackTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const mediaQuery = window.matchMedia('(display-mode: standalone)');
+    const standaloneQuery = window.matchMedia('(display-mode: standalone)');
+    const fullscreenQuery = window.matchMedia('(display-mode: fullscreen)');
 
     const syncDisplayMode = () => {
-      const standalone = detectStandalone();
-      setIsStandalone(standalone);
-      if (standalone) {
+      if (detectStandalone()) {
+        setIsStandalone(true);
         setIsAppInstalled(true);
         setInstallStatus('installed');
       }
     };
 
     syncDisplayMode();
-    mediaQuery.addEventListener('change', syncDisplayMode);
+    standaloneQuery.addEventListener('change', syncDisplayMode);
+    fullscreenQuery.addEventListener('change', syncDisplayMode);
+    document.addEventListener('fullscreenchange', syncDisplayMode);
 
     const nav = window.navigator as NavigatorWithPWA;
     if (typeof nav.getInstalledRelatedApps === 'function') {
@@ -133,7 +141,9 @@ export function usePWAInstall() {
       if (installFallbackTimerRef.current !== null) {
         window.clearTimeout(installFallbackTimerRef.current);
       }
-      mediaQuery.removeEventListener('change', syncDisplayMode);
+      standaloneQuery.removeEventListener('change', syncDisplayMode);
+      fullscreenQuery.removeEventListener('change', syncDisplayMode);
+      document.removeEventListener('fullscreenchange', syncDisplayMode);
       window.removeEventListener(
         'beforeinstallprompt',
         handleBeforeInstallPrompt
