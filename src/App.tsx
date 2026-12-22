@@ -7,6 +7,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, GraduationCap, Menu, X } from 'lucide-react';
 import AdminPanel, { type AdminSubPage } from './components/AdminPanel';
 import AiChatPage from './components/AiChatPage';
+import BookDistributionNoticeModal, {
+  isBookDistributionNoticeActive,
+} from './components/BookDistributionNoticeModal';
 import ChatView from './components/ChatView';
 import ContactPage from './components/ContactPage';
 import FloatingBottomNav, {
@@ -364,6 +367,10 @@ function SchoolApp() {
 
       rootStyle.setProperty('--app-vvh', `${vvh}px`);
       rootStyle.setProperty('--app-keyboard-inset', `${keyboardInset}px`);
+      rootStyle.setProperty(
+        '--app-bottom-space',
+        isEditableField(document.activeElement) ? '12px' : '92px'
+      );
 
       if (keyboardInset > 40 && isEditableField(document.activeElement)) {
         window.requestAnimationFrame(scrollFocusedIntoView);
@@ -372,6 +379,7 @@ function SchoolApp() {
 
     const handleFocusIn = (event: FocusEvent) => {
       if (!isEditableField(event.target as Element | null)) return;
+      document.documentElement.style.setProperty('--app-bottom-space', '12px');
       scheduleTimer(scrollFocusedIntoView, 110);
       scheduleTimer(scrollFocusedIntoView, 290);
     };
@@ -396,6 +404,7 @@ function SchoolApp() {
       document.removeEventListener('focusin', handleFocusIn);
       document.removeEventListener('focusout', handleFocusOut);
       document.documentElement.style.setProperty('--app-keyboard-inset', '0px');
+      document.documentElement.style.setProperty('--app-bottom-space', '92px');
     };
   }, []);
 
@@ -422,6 +431,13 @@ function SchoolApp() {
   const [todayDateKey, setTodayDateKey] = useState<string>(() =>
     getDhakaDateKey()
   );
+  const [bookNoticeDismissed, setBookNoticeDismissed] = useState<boolean>(false);
+  const isBookNoticeActive = isBookDistributionNoticeActive(todayDateKey);
+  const showBookNoticeModal =
+    isBookNoticeActive &&
+    activePage === 'student' &&
+    !bookNoticeDismissed &&
+    !authModalOpen;
   const [quizLeaderboard, setQuizLeaderboard] = useState<
     QuizLeaderboardEntry[]
   >([]);
@@ -1192,6 +1208,9 @@ function SchoolApp() {
             onOpenPosts={() => navigateTo('student-posts')}
             onOpenSettings={() => navigateTo('student-settings')}
             onOpenAi={openAiChat}
+            onOpenBookNotice={
+              isBookNoticeActive ? () => setBookNoticeDismissed(false) : undefined
+            }
           />
         )}
         {activePage === 'ai-chat' && (
@@ -1242,47 +1261,49 @@ function SchoolApp() {
           </div>
         )}
         {activePage === 'admin' && (
-          <AdminPanel
-            subPage={adminSubPage}
-            onChangeSubPage={setAdminSubPage}
-            images={galleryImages}
-            onAddImages={handleAddImages}
-            onRemoveImage={handleRemoveImage}
-            activeUser={activeUserProfile}
-            profiles={userProfiles}
-            activeUserId={activeUserId}
-            onSelectUser={handleSelectUser}
-            photoPosts={photoPosts}
-            videoPosts={videoPosts}
-            onCreatePost={createPhotoPostInFirestore}
-            onDeletePost={deletePhotoPostFromFirestore}
-            onCreateVideo={createVideoPostInFirestore}
-            onDeleteVideo={deleteVideoPostFromFirestore}
-            directoryEntries={directoryEntries}
-            onAddDirectoryEntry={handleAddDirectoryEntry}
-            onUpdateDirectoryEntry={handleUpdateDirectoryEntry}
-            onApproveDirectoryEntries={handleApproveDirectoryEntries}
-            onCancelDirectoryEntries={handleCancelDirectoryEntries}
-            marksheets={marksheets}
-            marksheetClass={marksheetClass}
-            onSelectMarksheetClass={setMarksheetClass}
-            marksheetStudentId={marksheetStudentId}
-            onSelectMarksheetStudentId={setMarksheetStudentId}
-            onSaveMarksheet={handleSaveMarksheet}
-            quizQuestions={quizQuestions}
-            todayLeaderboardEntries={quizLeaderboard}
-            todayDateKey={todayDateKey}
-            onAddQuizQuestion={handleAddQuizQuestion}
-            onUpdateQuizQuestion={handleUpdateQuizQuestion}
-            onDeleteQuizQuestion={handleDeleteQuizQuestion}
-            onResetAllTodayPlays={handleResetAllTodayPlays}
-            onResetSingleUserPlay={handleResetSingleUserPlay}
-            aiHomeConfig={aiHomeConfig}
-            onSaveAiHomeConfig={saveAiHomeConfigToFirestore}
-            onOpenStudentPanel={() => navigateTo('student')}
-            onOpenContact={() => openContactFrom('admin')}
-            onOpenVoiceTool={() => setVoiceToolOpen(true)}
-          />
+          <div className="flex-1 w-full pb-24">
+            <AdminPanel
+              subPage={adminSubPage}
+              onChangeSubPage={setAdminSubPage}
+              images={galleryImages}
+              onAddImages={handleAddImages}
+              onRemoveImage={handleRemoveImage}
+              activeUser={activeUserProfile}
+              profiles={userProfiles}
+              activeUserId={activeUserId}
+              onSelectUser={handleSelectUser}
+              photoPosts={photoPosts}
+              videoPosts={videoPosts}
+              onCreatePost={createPhotoPostInFirestore}
+              onDeletePost={deletePhotoPostFromFirestore}
+              onCreateVideo={createVideoPostInFirestore}
+              onDeleteVideo={deleteVideoPostFromFirestore}
+              directoryEntries={directoryEntries}
+              onAddDirectoryEntry={handleAddDirectoryEntry}
+              onUpdateDirectoryEntry={handleUpdateDirectoryEntry}
+              onApproveDirectoryEntries={handleApproveDirectoryEntries}
+              onCancelDirectoryEntries={handleCancelDirectoryEntries}
+              marksheets={marksheets}
+              marksheetClass={marksheetClass}
+              onSelectMarksheetClass={setMarksheetClass}
+              marksheetStudentId={marksheetStudentId}
+              onSelectMarksheetStudentId={setMarksheetStudentId}
+              onSaveMarksheet={handleSaveMarksheet}
+              quizQuestions={quizQuestions}
+              todayLeaderboardEntries={quizLeaderboard}
+              todayDateKey={todayDateKey}
+              onAddQuizQuestion={handleAddQuizQuestion}
+              onUpdateQuizQuestion={handleUpdateQuizQuestion}
+              onDeleteQuizQuestion={handleDeleteQuizQuestion}
+              onResetAllTodayPlays={handleResetAllTodayPlays}
+              onResetSingleUserPlay={handleResetSingleUserPlay}
+              aiHomeConfig={aiHomeConfig}
+              onSaveAiHomeConfig={saveAiHomeConfigToFirestore}
+              onOpenStudentPanel={() => navigateTo('student')}
+              onOpenContact={() => openContactFrom('admin')}
+              onOpenVoiceTool={() => setVoiceToolOpen(true)}
+            />
+          </div>
         )}
         {activePage === 'contact' &&
           (activeChatContact ? (
@@ -1302,40 +1323,38 @@ function SchoolApp() {
             />
           ))}
       </main>
-      {(activePage === 'student' ||
-        activePage === 'student-quiz' ||
-        activePage === 'student-posts' ||
-        activePage === 'student-settings' ||
-        (activePage === 'contact' && !activeChatContact)) && (
-        <FloatingBottomNav
-          mode={activePage === 'student-posts' ? 'posts' : 'home'}
-          activeKey={
-            activePage === 'student-posts'
-              ? ((feedTab === 'videos' ? 'videos' : 'posts') as BottomNavKey)
+      <FloatingBottomNav
+        mode={activePage === 'student-posts' ? 'posts' : 'home'}
+        activeKey={
+          activePage === 'student-posts'
+            ? ((feedTab === 'videos' ? 'videos' : 'posts') as BottomNavKey)
+            : activePage === 'ai-chat'
+              ? 'ai'
               : activePage === 'student-settings'
                 ? 'settings'
                 : activePage === 'student-quiz'
                   ? 'quiz'
                   : activePage === 'contact'
                     ? 'contact'
-                    : 'home'
-          }
-          activeUser={activeUserProfile}
-          isDarkTheme={activePage === 'student-posts' && feedTab === 'videos'}
-          forceHidden={isFeedOverlayOpen}
-          resetToken={`${activePage}-${feedTab}`}
-          scrollSignal={scrollSignal}
-          onSelectHome={handleOpenHomeTab}
-          onSelectContact={() => openContactFrom('student')}
-          onSelectPosts={handleOpenPostsTab}
-          onSelectAi={openAiChat}
-          onSelectSettings={handleOpenProfilePage}
-          onSelectQuiz={() => navigateTo('student-quiz')}
-          onSelectVideos={handleOpenVideosTab}
-          onSelectUpload={handleOpenPhotoUpload}
-          onSelectProfile={handleOpenProfilePage}
-        />
-      )}
+                    : activePage === 'admin'
+                      ? null
+                      : 'home'
+        }
+        activeUser={activeUserProfile}
+        isDarkTheme={activePage === 'student-posts' && feedTab === 'videos'}
+        forceHidden={isFeedOverlayOpen}
+        resetToken={`${activePage}-${feedTab}-${activeChatContact?.id ?? ''}-${adminSubPage}`}
+        scrollSignal={scrollSignal}
+        onSelectHome={handleOpenHomeTab}
+        onSelectContact={() => openContactFrom('student')}
+        onSelectPosts={handleOpenPostsTab}
+        onSelectAi={openAiChat}
+        onSelectSettings={handleOpenProfilePage}
+        onSelectQuiz={() => navigateTo('student-quiz')}
+        onSelectVideos={handleOpenVideosTab}
+        onSelectUpload={handleOpenPhotoUpload}
+        onSelectProfile={handleOpenProfilePage}
+      />
       <OfflineIndicator />
       <TempVoiceNumberTool
         isOpen={voiceToolOpen}
@@ -1351,6 +1370,12 @@ function SchoolApp() {
         }}
         onSuccess={handleAuthSuccess}
       />
+      {isBookNoticeActive && (
+        <BookDistributionNoticeModal
+          isOpen={showBookNoticeModal}
+          onClose={() => setBookNoticeDismissed(true)}
+        />
+      )}
     </div>
   );
 }

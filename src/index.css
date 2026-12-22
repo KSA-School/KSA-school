@@ -15,6 +15,7 @@
   :root {
     --app-keyboard-inset: 0px;
     --app-vvh: 100dvh;
+    --app-bottom-space: 92px;
   }
   html,
   body {

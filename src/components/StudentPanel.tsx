@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import {
+  BookOpen,
   Camera,
+  ChevronRight,
   Image as ImageIcon,
   Phone,
   Settings,
@@ -17,6 +19,7 @@ interface StudentPanelProps {
   onOpenPosts: () => void;
   onOpenSettings: () => void;
   onOpenAi: () => void;
+  onOpenBookNotice?: () => void;
 }
 
 export default function StudentPanel({
@@ -26,6 +29,7 @@ export default function StudentPanel({
   onOpenPosts,
   onOpenSettings,
   onOpenAi,
+  onOpenBookNotice,
 }: StudentPanelProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
@@ -123,6 +127,28 @@ export default function StudentPanel({
       aria-label="শিক্ষার্থী প্যানেল"
       className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-24 flex flex-col items-center gap-5 sm:gap-6"
     >
+      {onOpenBookNotice && (
+        <button
+          type="button"
+          onClick={onOpenBookNotice}
+          className="w-full max-w-[780px] bg-white border border-slate-200/90 hover:border-slate-300 rounded-2xl px-4 py-3 shadow-xs hover:shadow-sm flex items-center justify-between gap-3 transition-all active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+        >
+          <div className="flex items-center gap-3 min-w-0 text-left">
+            <span className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+              <BookOpen className="w-5 h-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <span className="block text-sm font-bold text-slate-900 truncate">
+                নতুন বই বিতরণ ২০২৭ · ২৪ ডিসেম্বর ২০২৬
+              </span>
+              <span className="block text-xs text-slate-500 truncate mt-0.5">
+                গুরুত্বপূর্ণ বার্তা দেখতে ট্যাপ করুন
+              </span>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+        </button>
+      )}
       <div
         className="w-full max-w-[780px] aspect-[3/2] bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm relative select-none"
         onMouseEnter={() => setIsPaused(true)}
