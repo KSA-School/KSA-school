@@ -12,6 +12,14 @@
 }
 
 @layer base {
+  :root {
+    --app-keyboard-inset: 0px;
+    --app-vvh: 100dvh;
+  }
+  html,
+  body {
+    scroll-padding-bottom: calc(96px + var(--app-keyboard-inset, 0px));
+  }
   body {
     font-family: "Shurjo", "Noto Serif Bengali", serif;
     background-color: #f8fafc;
@@ -65,7 +73,21 @@
   }
 }
 
+@keyframes nav-middle-swap-in {
+  from {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 @layer utilities {
+  .fixed.inset-0 {
+    bottom: var(--app-keyboard-inset, 0px);
+  }
   .animate-comment-backdrop {
     animation: comment-backdrop-in 200ms ease-out both;
   }
@@ -78,13 +100,17 @@
   .animate-page-from-left {
     animation: page-enter-from-left 260ms cubic-bezier(0.22, 1, 0.36, 1);
   }
+  .animate-nav-middle-swap {
+    animation: nav-middle-swap-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-comment-backdrop,
   .animate-comment-sheet,
   .animate-page-from-right,
-  .animate-page-from-left {
+  .animate-page-from-left,
+  .animate-nav-middle-swap {
     animation: none;
   }
 }

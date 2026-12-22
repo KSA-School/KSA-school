@@ -5,6 +5,7 @@ import {
   ImagePlus,
   Mic,
   Phone,
+  Sparkles,
   Trophy,
   UserPlus,
   Users,
@@ -26,6 +27,8 @@ import type {
   QuizQuestionInput,
   QuizQuestionItem,
 } from '../types/quiz';
+import type { AiHomeConfig } from '../types/ai';
+import AiConfigAdminView from './AiConfigAdminView';
 import GalleryUploadView from './GalleryUploadView';
 import MarksheetManager from './MarksheetManager';
 import QuizAdminView from './QuizAdminView';
@@ -38,7 +41,8 @@ export type AdminSubPage =
   | 'students'
   | 'marksheet'
   | 'quiz'
-  | 'limits';
+  | 'limits'
+  | 'ai-config';
 
 interface AdminPanelProps {
   subPage: AdminSubPage;
@@ -102,6 +106,8 @@ interface AdminPanelProps {
   onOpenStudentPanel: () => void;
   onOpenContact: () => void;
   onOpenVoiceTool: () => void;
+  aiHomeConfig: AiHomeConfig;
+  onSaveAiHomeConfig: (config: AiHomeConfig) => Promise<void>;
 }
 
 export default function AdminPanel({
@@ -142,6 +148,8 @@ export default function AdminPanel({
   onOpenStudentPanel,
   onOpenContact,
   onOpenVoiceTool,
+  aiHomeConfig,
+  onSaveAiHomeConfig,
 }: AdminPanelProps) {
   if (subPage === 'upload') {
     return (
@@ -203,6 +211,15 @@ export default function AdminPanel({
 
   if (subPage === 'limits') {
     return <QuotaLimitsView />;
+  }
+
+  if (subPage === 'ai-config') {
+    return (
+      <AiConfigAdminView
+        config={aiHomeConfig}
+        onSaveConfig={onSaveAiHomeConfig}
+      />
+    );
   }
 
   return (
@@ -317,7 +334,20 @@ export default function AdminPanel({
         <h2 className="text-xs font-semibold tracking-wide text-slate-500 px-1">
           সিস্টেম
         </h2>
-        <div className="grid grid-cols-2 gap-3 sm:gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+          <button
+            type="button"
+            onClick={() => onChangeSubPage('ai-config')}
+            className="group flex items-center gap-3.5 p-3 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer text-left"
+          >
+            <span className="w-12 h-12 shrink-0 rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-800 text-white shadow-xs flex items-center justify-center transition-transform duration-150 group-hover:scale-105">
+              <Sparkles className="w-6 h-6" aria-hidden="true" />
+            </span>
+            <span className="text-sm font-semibold text-slate-900 leading-snug">
+              AI সেটিংস
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => onChangeSubPage('limits')}

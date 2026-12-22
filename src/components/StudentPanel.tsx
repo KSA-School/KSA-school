@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import {
   Camera,
-  ChevronRight,
   Image as ImageIcon,
   Phone,
   Settings,
@@ -200,12 +199,12 @@ export default function StudentPanel({
         )}
       </div>
 
-      {/* Home Page Action Buttons — Balanced 2x2 on mobile, 4-in-a-row on desktop */}
-      <div className="w-full max-w-[560px] grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
+      {/* Home Page Action Buttons — Uniform Icon Tiles */}
+      <div className="w-full max-w-[600px] flex flex-wrap justify-center gap-3 sm:gap-4">
         <button
           type="button"
           onClick={onOpenContact}
-          className="group flex flex-col items-center gap-2 p-2.5 sm:p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
+          className="w-[104px] sm:w-[102px] group flex flex-col items-center gap-2 p-2.5 sm:p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
         >
           <span className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-[20px] bg-gradient-to-br from-slate-800 to-slate-950 text-white shadow-md ring-1 ring-black/10 flex items-center justify-center transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
             <Phone className="w-7 h-7" aria-hidden="true" />
@@ -218,7 +217,7 @@ export default function StudentPanel({
         <button
           type="button"
           onClick={onOpenQuiz}
-          className="group flex flex-col items-center gap-2 p-2.5 sm:p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
+          className="w-[104px] sm:w-[102px] group flex flex-col items-center gap-2 p-2.5 sm:p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
         >
           <span className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-[20px] bg-gradient-to-br from-indigo-600 to-indigo-800 text-white shadow-md ring-1 ring-black/10 flex items-center justify-center transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
             <Trophy className="w-7 h-7" aria-hidden="true" />
@@ -231,7 +230,7 @@ export default function StudentPanel({
         <button
           type="button"
           onClick={onOpenPosts}
-          className="group flex flex-col items-center gap-2 p-2.5 sm:p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
+          className="w-[104px] sm:w-[102px] group flex flex-col items-center gap-2 p-2.5 sm:p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
         >
           <span className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-[20px] bg-gradient-to-br from-rose-500 to-rose-700 text-white shadow-md ring-1 ring-black/10 flex items-center justify-center transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
             <Camera className="w-7 h-7" aria-hidden="true" />
@@ -244,7 +243,7 @@ export default function StudentPanel({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="group flex flex-col items-center gap-2 p-2.5 sm:p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
+          className="w-[104px] sm:w-[102px] group flex flex-col items-center gap-2 p-2.5 sm:p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
         >
           <span className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-[20px] bg-gradient-to-br from-emerald-600 to-emerald-800 text-white shadow-md ring-1 ring-black/10 flex items-center justify-center transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
             <Settings className="w-7 h-7" aria-hidden="true" />
@@ -253,32 +252,20 @@ export default function StudentPanel({
             সেটিংস
           </span>
         </button>
-      </div>
 
-      {/* Dedicated Gemini AI Chat Button */}
-      <button
-        type="button"
-        onClick={onOpenAi}
-        className="w-full max-w-[560px] bg-white border border-slate-200/90 hover:border-slate-300 rounded-2xl px-4 py-3.5 shadow-xs hover:shadow-sm flex items-center justify-between gap-3 transition-all active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
-      >
-        <div className="flex items-center gap-3.5 min-w-0 text-left">
-          <span className="w-11 h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-            <Sparkles className="w-5 h-5" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={onOpenAi}
+          className="w-[104px] sm:w-[102px] group flex flex-col items-center gap-2 p-2.5 sm:p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
+        >
+          <span className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-[20px] bg-gradient-to-br from-violet-600 to-indigo-800 text-white shadow-md ring-1 ring-black/10 flex items-center justify-center transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
+            <Sparkles className="w-7 h-7" aria-hidden="true" />
           </span>
-          <div className="min-w-0">
-            <span className="block text-sm sm:text-base font-bold text-slate-900 truncate">
-              AI সহকারী চ্যাট
-            </span>
-            <span className="block text-xs text-slate-500 truncate mt-0.5">
-              পড়াশোনা ও যেকোনো প্রশ্নে Gemini AI-এর সাথে কথা বলুন
-            </span>
-          </div>
-        </div>
-        <ChevronRight
-          className="w-5 h-5 text-slate-400 shrink-0"
-          aria-hidden="true"
-        />
-      </button>
+          <span className="text-sm font-semibold text-slate-900 whitespace-nowrap">
+            AI চ্যাট
+          </span>
+        </button>
+      </div>
 
       <PWAInstallFloatingButton />
     </section>

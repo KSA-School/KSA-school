@@ -877,6 +877,41 @@
         "text",
         "createdAt"
       ]
+    },
+    "AiHomeConfig": {
+      "title": "AiHomeConfig",
+      "description": "Admin-editable welcome title, subtitle, and default starter questions displayed on the AI Chat home screen.",
+      "type": "object",
+      "properties": {
+        "welcomeTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "welcomeSubtitle": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "starterPrompts": {
+          "type": "array",
+          "description": "Up to 6 default question prompts displayed on the AI home screen."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "welcomeTitle",
+        "welcomeSubtitle",
+        "starterPrompts",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -931,6 +966,10 @@
     "/videoPosts/{videoId}/comments/{commentId}": {
       "schema": { "$ref": "#/entities/VideoComment" },
       "description": "Comments belonging to a video post."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AiHomeConfig" },
+      "description": "App-level configuration documents such as AI home screen prompts (ai_home)."
     }
   }
 }

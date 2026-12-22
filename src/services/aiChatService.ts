@@ -1,6 +1,7 @@
 export interface AiChatTurn {
   role: 'user' | 'assistant';
   text: string;
+  imageDataUrl?: string;
 }
 
 export class AiChatError extends Error {
@@ -28,7 +29,11 @@ export async function streamAiChatResponse(params: {
       'X-Requested-With': 'fetch',
     },
     body: JSON.stringify({
-      messages: params.messages,
+      messages: params.messages.map((m) => ({
+        role: m.role,
+        text: m.text,
+        ...(m.imageDataUrl ? { imageDataUrl: m.imageDataUrl } : {}),
+      })),
       userName: params.userName,
     }),
     signal: params.signal,

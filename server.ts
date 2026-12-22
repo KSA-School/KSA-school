@@ -341,12 +341,39 @@ function cleanupExpiredMaps(): void {
 
 const AI_MODEL = 'gemini-helium';
 const AI_MAX_HISTORY = 20;
+const AI_MAX_IMAGES_IN_HISTORY = 3;
 const AI_MAX_MESSAGE_CHARS = 6000;
+const AI_MAX_IMAGE_DATA_URL_CHARS = 1_200_000;
 const AI_SYSTEM_INSTRUCTION_BASE =
   'তুমি "কুড়িঘর শিশু একাডেমী" (Kurighor Shishu Academy)-এর একজন বন্ধুত্বপূর্ণ, ধৈর্যশীল ও সহায়ক AI শিক্ষক ও সহকারী। ' +
   'শিক্ষার্থী, অভিভাবক ও শিক্ষকদের পড়াশোনা (বাংলা, ইংরেজি, গণিত, বিজ্ঞান, সাধারণ জ্ঞান, রচনা, অনুচ্ছেদ) ও যেকোনো প্রশ্নে সহজ, নির্ভুল ও প্রাঞ্জল উত্তর দাও। ' +
+  'যদি ছবি দেওয়া থাকে, ছবিটি মনোযোগ দিয়ে দেখে ছবির লেখা, অঙ্ক, চিত্র বা প্রশ্ন বুঝে পরিষ্কার উত্তর দাও। ' +
   'ব্যবহারকারী বাংলায় প্রশ্ন করলে স্বাভাবিক ও সুন্দর বাংলায় উত্তর দাও; ইংরেজিতে প্রশ্ন করলে ইংরেজিতে উত্তর দাও। ' +
-  'উত্তর অযথা দীর্ঘ না করে পরিষ্কার পয়েন্ট ও সহজ উদাহরণসহ গুছিয়ে উপস্থাপন করো।';
+  'উত্তর অযথা দীর্ঘ না করে সরাসরি মূল কথা, পরিষ্কার পয়েন্ট ও প্রয়োজনীয় উদাহরণসহ দ্রুত গুছিয়ে উপস্থাপন করো।';
+
+interface ParsedAiImage {
+  mimeType: string;
+  base64Data: string;
+}
+
+interface SanitizedAiMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  image: ParsedAiImage | null;
+}
+
+function parseAiImageDataUrl(raw: unknown): ParsedAiImage | null {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > AI_MAX_IMAGE_DATA_URL_CHARS) {
+    return null;
+  }
+  const match = raw.match(/^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) return null;
+  const rawMime = match[1].toLowerCase();
+  const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+  const base64Data = match[2];
+  if (!base64Data || base64Data.length < 16) return null;
+  return { mimeType, base64Data };
+}
 
 function mapGeminiError(err: unknown): {
   status: number;
@@ -413,7 +440,7 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   const authJsonParser = express.json({ limit: '16kb' });
-  const aiJsonParser = express.json({ limit: '256kb' });
+  const aiJsonParser = express.json({ limit: '4mb' });
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (req.path.startsWith('/api/ai/')) {
       aiJsonParser(req, res, next);
@@ -739,20 +766,41 @@ async function startServer() {
 
     const messages = rawMessages
       .slice(-AI_MAX_HISTORY)
-      .map((item: unknown) => {
+      .map((item: unknown): SanitizedAiMessage | null => {
         if (!item || typeof item !== 'object') return null;
         const role = (item as { role?: unknown }).role;
-        const text = (item as { text?: unknown }).text;
+        const rawText = (item as { text?: unknown }).text;
+        const rawImage = (item as { imageDataUrl?: unknown }).imageDataUrl;
         if (role !== 'user' && role !== 'assistant') return null;
-        if (typeof text !== 'string') return null;
-        const cleanText = text.trim();
-        if (!cleanText || cleanText.length > AI_MAX_MESSAGE_CHARS) return null;
-        return { role, text: cleanText } as { role: 'user' | 'assistant'; text: string };
+
+        const cleanText = typeof rawText === 'string' ? rawText.trim() : '';
+        if (cleanText.length > AI_MAX_MESSAGE_CHARS) return null;
+
+        const parsedImage = role === 'user' ? parseAiImageDataUrl(rawImage) : null;
+        if (!cleanText && !parsedImage) return null;
+
+        return {
+          role,
+          text: cleanText || 'এই ছবিটি দেখে বুঝিয়ে উত্তর দাও।',
+          image: parsedImage,
+        };
       })
-      .filter((item): item is { role: 'user' | 'assistant'; text: string } => item !== null);
+      .filter((item): item is SanitizedAiMessage => item !== null);
+
+    // Keep only the latest few images in context to keep latency & payload tight
+    let remainingImages = AI_MAX_IMAGES_IN_HISTORY;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].image) {
+        if (remainingImages > 0) {
+          remainingImages -= 1;
+        } else {
+          messages[i] = { ...messages[i], image: null };
+        }
+      }
+    }
 
     if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
-      res.status(400).json({ error: 'অনুগ্রহ করে বৈধ প্রশ্ন লিখুন।' });
+      res.status(400).json({ error: 'অনুগ্রহ করে বৈধ প্রশ্ন বা ছবি দিন।' });
       return;
     }
 
@@ -764,15 +812,37 @@ async function startServer() {
       ? `${AI_SYSTEM_INSTRUCTION_BASE} বর্তমান ব্যবহারকারীর নাম: ${userName}।`
       : AI_SYSTEM_INSTRUCTION_BASE;
 
+    const latestHasImage = Boolean(messages[messages.length - 1].image);
+
+    const buildParts = (msg: SanitizedAiMessage) => {
+      const parts: Array<
+        | { type: 'image'; mime_type: string; data: string }
+        | { type: 'text'; text: string }
+      > = [];
+      if (msg.image) {
+        parts.push({
+          type: 'image',
+          mime_type: msg.image.mimeType,
+          data: msg.image.base64Data,
+        });
+      }
+      if (msg.text) {
+        parts.push({ type: 'text', text: msg.text });
+      }
+      return parts;
+    };
+
     const input =
       messages.length === 1
-        ? messages[0].text
+        ? messages[0].image
+          ? buildParts(messages[0])
+          : messages[0].text
         : messages.map((msg) => ({
             type:
               msg.role === 'user'
                 ? ('user_input' as const)
                 : ('model_output' as const),
-            content: [{ type: 'text' as const, text: msg.text }],
+            content: buildParts(msg),
           }));
 
     const ai = new GoogleGenAI({
@@ -790,6 +860,9 @@ async function startServer() {
         model: AI_MODEL,
         input,
         system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: latestHasImage ? 'low' : 'minimal',
+        },
         stream: true,
         store: false,
       });

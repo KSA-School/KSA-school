@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Home,
   ImagePlus,
+  LayoutGrid,
   Newspaper,
   Phone,
   Settings,
+  Sparkles,
   Trophy,
   UserCircle2,
   Video,
@@ -19,6 +21,7 @@ export type BottomNavKey =
   | 'home'
   | 'contact'
   | 'posts'
+  | 'ai'
   | 'settings'
   | 'quiz'
   | 'videos'
@@ -28,6 +31,12 @@ export type BottomNavKey =
 interface ScrollSignal {
   dir: 'up' | 'down';
   ts: number;
+}
+
+interface NavItemConfig {
+  key: BottomNavKey;
+  label: string;
+  onClick: () => void;
 }
 
 interface FloatingBottomNavProps {
@@ -41,6 +50,7 @@ interface FloatingBottomNavProps {
   onSelectHome: () => void;
   onSelectContact: () => void;
   onSelectPosts: () => void;
+  onSelectAi: () => void;
   onSelectSettings: () => void;
   onSelectQuiz: () => void;
   onSelectVideos: () => void;
@@ -50,13 +60,29 @@ interface FloatingBottomNavProps {
 
 const IDLE_REVEAL_DELAY_MS = 2000;
 
-const INDEX_TRANSFORM_CLASSES = [
-  'translate-x-0',
-  'translate-x-full',
-  'translate-x-[200%]',
-  'translate-x-[300%]',
-  'translate-x-[400%]',
-] as const;
+const NON_KEYBOARD_INPUT_TYPES = new Set([
+  'button',
+  'checkbox',
+  'color',
+  'file',
+  'hidden',
+  'image',
+  'radio',
+  'range',
+  'reset',
+  'submit',
+]);
+
+function isTextInputElement(el: Element | null): boolean {
+  if (!el) return false;
+  if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+    return true;
+  }
+  if (el instanceof HTMLInputElement) {
+    return !NON_KEYBOARD_INPUT_TYPES.has((el.type || 'text').toLowerCase());
+  }
+  return el instanceof HTMLElement && el.isContentEditable;
+}
 
 export default function FloatingBottomNav({
   mode,
@@ -69,6 +95,7 @@ export default function FloatingBottomNav({
   onSelectHome,
   onSelectContact,
   onSelectPosts,
+  onSelectAi,
   onSelectSettings,
   onSelectQuiz,
   onSelectVideos,
@@ -76,6 +103,8 @@ export default function FloatingBottomNav({
   onSelectProfile,
 }: FloatingBottomNavProps) {
   const [isVisible, setIsVisible] = useState(true);
+  const [isKeyboardFocused, setIsKeyboardFocused] = useState(false);
+  const [middlePage, setMiddlePage] = useState(0);
   const [avatarBroken, setAvatarBroken] = useState(false);
 
   const lastScrollYRef = useRef<number>(0);
@@ -106,6 +135,31 @@ export default function FloatingBottomNav({
     lastScrollYRef.current = window.scrollY;
     setIsVisible(true);
   }, [resetToken]);
+
+  // Auto-hide bottom nav while typing in any input so it never covers focused fields
+  useEffect(() => {
+    const syncFocusState = () => {
+      setIsKeyboardFocused(isTextInputElement(document.activeElement));
+    };
+
+    const handleFocusIn = (event: FocusEvent) => {
+      if (isTextInputElement(event.target as Element | null)) {
+        setIsKeyboardFocused(true);
+      }
+    };
+
+    const handleFocusOut = () => {
+      window.setTimeout(syncFocusState, 60);
+    };
+
+    syncFocusState();
+    document.addEventListener('focusin', handleFocusIn);
+    document.addEventListener('focusout', handleFocusOut);
+    return () => {
+      document.removeEventListener('focusin', handleFocusIn);
+      document.removeEventListener('focusout', handleFocusOut);
+    };
+  }, []);
 
   // Listen to window scroll for standard scrolling pages (Posts, Home, Profile)
   useEffect(() => {
@@ -151,37 +205,154 @@ export default function FloatingBottomNav({
     scheduleIdleReveal();
   }, [scrollSignal]);
 
-  const showBar = isVisible && !forceHidden;
+  const middlePages = useMemo<NavItemConfig[][]>(() => {
+    if (mode === 'posts') {
+      return [
+        [
+          { key: 'posts', label: 'পোস্ট', onClick: onSelectPosts },
+          { key: 'videos', label: 'ভিডিও', onClick: onSelectVideos },
+        ],
+        [
+          { key: 'upload', label: 'আপলোড', onClick: onSelectUpload },
+          { key: 'profile', label: 'প্রোফাইল', onClick: onSelectProfile },
+        ],
+      ];
+    }
+
+    return [
+      [
+        { key: 'contact', label: 'যোগাযোগ', onClick: onSelectContact },
+        { key: 'posts', label: 'পোস্ট', onClick: onSelectPosts },
+      ],
+      [
+        { key: 'ai', label: 'AI', onClick: onSelectAi },
+        { key: 'quiz', label: 'কুইজ', onClick: onSelectQuiz },
+      ],
+      [{ key: 'settings', label: 'সেটিংস', onClick: onSelectSettings }],
+    ];
+  }, [
+    mode,
+    onSelectAi,
+    onSelectContact,
+    onSelectPosts,
+    onSelectProfile,
+    onSelectQuiz,
+    onSelectSettings,
+    onSelectUpload,
+    onSelectVideos,
+  ]);
+
+  // Keep middle page synchronized if active page belongs to another middle group
+  useEffect(() => {
+    if (!activeKey || activeKey === 'home') {
+      setMiddlePage(0);
+      return;
+    }
+    const foundIdx = middlePages.findIndex((group) =>
+      group.some((item) => item.key === activeKey)
+    );
+    if (foundIdx >= 0) {
+      setMiddlePage(foundIdx);
+    }
+  }, [activeKey, mode, middlePages]);
+
+  const safeMiddlePage =
+    middlePages.length > 0 ? middlePage % middlePages.length : 0;
+  const visibleMiddleItems = middlePages[safeMiddlePage] ?? [];
+
+  const showBar = isVisible && !forceHidden && !isKeyboardFocused;
   const userPhoto =
     activeUser.photoDataUrl.trim() && !avatarBroken
       ? activeUser.photoDataUrl.trim()
       : '';
   const userName = getUserProfileDisplayName(activeUser);
 
-  const items: Array<{
-    key: BottomNavKey;
-    label: string;
-    onClick: () => void;
-  }> =
-    mode === 'home'
-      ? [
-          { key: 'home', label: 'হোম', onClick: onSelectHome },
-          { key: 'contact', label: 'যোগাযোগ', onClick: onSelectContact },
-          { key: 'posts', label: 'পোস্ট', onClick: onSelectPosts },
-          { key: 'settings', label: 'সেটিংস', onClick: onSelectSettings },
-          { key: 'quiz', label: 'কুইজ গেইম', onClick: onSelectQuiz },
-        ]
-      : [
-          { key: 'home', label: 'হোম', onClick: onSelectHome },
-          { key: 'posts', label: 'পোস্ট', onClick: onSelectPosts },
-          { key: 'videos', label: 'ভিডিও', onClick: onSelectVideos },
-          { key: 'upload', label: 'ছবি আপলোড', onClick: onSelectUpload },
-          { key: 'profile', label: 'প্রোফাইল', onClick: onSelectProfile },
-        ];
+  const renderIcon = (key: BottomNavKey, isActive: boolean) => {
+    const iconCls = `w-[19px] h-[19px] shrink-0 transition-transform duration-200 ${
+      isActive ? 'scale-105' : ''
+    }`;
+    const stroke = isActive ? 2.25 : 1.9;
 
-  const activeIndex = activeKey
-    ? items.findIndex((item) => item.key === activeKey)
-    : -1;
+    switch (key) {
+      case 'home':
+        return <Home className={iconCls} strokeWidth={stroke} aria-hidden="true" />;
+      case 'contact':
+        return <Phone className={iconCls} strokeWidth={stroke} aria-hidden="true" />;
+      case 'posts':
+        return (
+          <Newspaper className={iconCls} strokeWidth={stroke} aria-hidden="true" />
+        );
+      case 'ai':
+        return (
+          <Sparkles className={iconCls} strokeWidth={stroke} aria-hidden="true" />
+        );
+      case 'settings':
+        return (
+          <Settings className={iconCls} strokeWidth={stroke} aria-hidden="true" />
+        );
+      case 'quiz':
+        return <Trophy className={iconCls} strokeWidth={stroke} aria-hidden="true" />;
+      case 'videos':
+        return <Video className={iconCls} strokeWidth={stroke} aria-hidden="true" />;
+      case 'upload':
+        return (
+          <ImagePlus className={iconCls} strokeWidth={stroke} aria-hidden="true" />
+        );
+      case 'profile':
+        return userPhoto ? (
+          <img
+            src={userPhoto}
+            alt={userName}
+            onError={() => setAvatarBroken(true)}
+            className={`w-5 h-5 rounded-full object-cover shrink-0 transition-transform duration-200 ${
+              isActive
+                ? isDarkTheme
+                  ? 'ring-2 ring-slate-950 scale-105'
+                  : 'ring-2 ring-white scale-105'
+                : isDarkTheme
+                  ? 'ring-1 ring-white/45'
+                  : 'ring-1 ring-slate-300'
+            }`}
+          />
+        ) : (
+          <UserCircle2 className={iconCls} strokeWidth={stroke} aria-hidden="true" />
+        );
+    }
+  };
+
+  const renderNavButton = (item: NavItemConfig) => {
+    const isActive = activeKey === item.key;
+
+    const stateClasses = isActive
+      ? isDarkTheme
+        ? 'bg-white text-slate-950 shadow-[0_6px_18px_-4px_rgba(255,255,255,0.32)]'
+        : 'bg-slate-900 text-white shadow-[0_8px_18px_-4px_rgba(15,23,42,0.45)]'
+      : isDarkTheme
+        ? 'text-white/75 hover:text-white hover:bg-white/10'
+        : 'text-slate-600 hover:text-slate-950 hover:bg-slate-900/5';
+
+    return (
+      <button
+        key={item.key}
+        type="button"
+        onClick={item.onClick}
+        aria-label={item.label}
+        title={item.label}
+        aria-current={isActive ? 'page' : undefined}
+        data-nav-home={item.key === 'home' ? 'true' : undefined}
+        className={`min-h-[50px] w-full px-1 rounded-full flex flex-col items-center justify-center gap-0.5 transition-all duration-200 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${
+          isDarkTheme
+            ? 'focus-visible:ring-white/70'
+            : 'focus-visible:ring-slate-900/40'
+        } ${stateClasses}`}
+      >
+        {renderIcon(item.key, isActive)}
+        <span className="text-[10px] font-semibold leading-none truncate max-w-full">
+          {item.label}
+        </span>
+      </button>
+    );
+  };
 
   return (
     <div
@@ -196,141 +367,72 @@ export default function FloatingBottomNav({
         className={`pointer-events-auto w-full max-w-[336px] sm:max-w-[368px] p-1.5 rounded-full backdrop-blur-xl transition-colors duration-300 ${
           isDarkTheme
             ? 'bg-zinc-950/82 border border-white/15 ring-1 ring-black/45 shadow-[0_18px_42px_-10px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.1)]'
-            : 'bg-white/90 border border-white ring-1 ring-slate-900/10 shadow-[0_18px_42px_-12px_rgba(15,23,42,0.28),0_4px_14px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.9)]'
+            : 'bg-white/92 border border-white ring-1 ring-slate-900/10 shadow-[0_18px_42px_-12px_rgba(15,23,42,0.28),0_4px_14px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.9)]'
         }`}
       >
-        <div className="relative grid grid-cols-5 items-center">
-          {/* Smooth sliding elevated pill behind active destination */}
-          {activeIndex >= 0 && (
-            <div
-              aria-hidden="true"
-              className={`absolute inset-y-0 left-0 w-1/5 rounded-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
-                INDEX_TRANSFORM_CLASSES[activeIndex] ?? 'translate-x-0'
-              } ${
-                isDarkTheme
-                  ? 'bg-white shadow-[0_6px_18px_-4px_rgba(255,255,255,0.32)]'
-                  : 'bg-slate-900 shadow-[0_8px_18px_-4px_rgba(15,23,42,0.45)]'
-              }`}
-            />
-          )}
-
-          {items.map((item) => {
-            const isActive = activeKey === item.key;
-
-            const stateClasses = isActive
-              ? isDarkTheme
-                ? 'text-slate-950'
-                : 'text-white'
-              : isDarkTheme
-                ? 'text-white/70 hover:text-white hover:bg-white/10'
-                : 'text-slate-600 hover:text-slate-950 hover:bg-slate-900/5';
-
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={item.onClick}
-                aria-label={item.label}
-                title={item.label}
-                aria-current={isActive ? 'page' : undefined}
-                data-nav-home={item.key === 'home' ? 'true' : undefined}
-                className={`relative z-10 min-h-[48px] w-full rounded-full flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${
-                  isDarkTheme
-                    ? 'focus-visible:ring-white/70'
-                    : 'focus-visible:ring-slate-900/40'
-                } ${stateClasses}`}
-              >
-                {item.key === 'home' && (
-                  <Home
-                    className={`w-[21px] h-[21px] shrink-0 transition-transform duration-200 ${
-                      isActive ? 'scale-105' : ''
-                    }`}
-                    strokeWidth={isActive ? 2.25 : 1.9}
-                    aria-hidden="true"
-                  />
-                )}
-                {item.key === 'contact' && (
-                  <Phone
-                    className={`w-[20px] h-[20px] shrink-0 transition-transform duration-200 ${
-                      isActive ? 'scale-105' : ''
-                    }`}
-                    strokeWidth={isActive ? 2.25 : 1.9}
-                    aria-hidden="true"
-                  />
-                )}
-                {item.key === 'posts' && (
-                  <Newspaper
-                    className={`w-[21px] h-[21px] shrink-0 transition-transform duration-200 ${
-                      isActive ? 'scale-105' : ''
-                    }`}
-                    strokeWidth={isActive ? 2.25 : 1.9}
-                    aria-hidden="true"
-                  />
-                )}
-                {item.key === 'settings' && (
-                  <Settings
-                    className={`w-[21px] h-[21px] shrink-0 transition-transform duration-200 ${
-                      isActive ? 'scale-105' : ''
-                    }`}
-                    strokeWidth={isActive ? 2.25 : 1.9}
-                    aria-hidden="true"
-                  />
-                )}
-                {item.key === 'quiz' && (
-                  <Trophy
-                    className={`w-[20px] h-[20px] shrink-0 transition-transform duration-200 ${
-                      isActive ? 'scale-105' : ''
-                    }`}
-                    strokeWidth={isActive ? 2.25 : 1.9}
-                    aria-hidden="true"
-                  />
-                )}
-                {item.key === 'videos' && (
-                  <Video
-                    className={`w-[21px] h-[21px] shrink-0 transition-transform duration-200 ${
-                      isActive ? 'scale-105' : ''
-                    }`}
-                    strokeWidth={isActive ? 2.25 : 1.9}
-                    aria-hidden="true"
-                  />
-                )}
-                {item.key === 'upload' && (
-                  <ImagePlus
-                    className={`w-[21px] h-[21px] shrink-0 transition-transform duration-200 ${
-                      isActive ? 'scale-105' : ''
-                    }`}
-                    strokeWidth={isActive ? 2.25 : 1.9}
-                    aria-hidden="true"
-                  />
-                )}
-                {item.key === 'profile' &&
-                  (userPhoto ? (
-                    <img
-                      src={userPhoto}
-                      alt={userName}
-                      onError={() => setAvatarBroken(true)}
-                      className={`w-6 h-6 rounded-full object-cover shrink-0 transition-transform duration-200 ${
-                        isActive
-                          ? isDarkTheme
-                            ? 'ring-2 ring-slate-950 scale-105'
-                            : 'ring-2 ring-white scale-105'
-                          : isDarkTheme
-                            ? 'ring-1 ring-white/45'
-                            : 'ring-1 ring-slate-300'
-                      }`}
-                    />
-                  ) : (
-                    <UserCircle2
-                      className={`w-[22px] h-[22px] shrink-0 transition-transform duration-200 ${
-                        isActive ? 'scale-105' : ''
-                      }`}
-                      strokeWidth={isActive ? 2.25 : 1.9}
-                      aria-hidden="true"
-                    />
-                  ))}
-              </button>
-            );
+        <div className="grid grid-cols-4 items-center gap-1">
+          {/* Left Anchor: Home */}
+          {renderNavButton({
+            key: 'home',
+            label: 'হোম',
+            onClick: onSelectHome,
           })}
+
+          {/* Middle 2 Swappable Slots */}
+          <div
+            key={`${mode}-${safeMiddlePage}`}
+            className={`col-span-2 animate-nav-middle-swap ${
+              visibleMiddleItems.length === 1
+                ? 'flex justify-center'
+                : 'grid grid-cols-2 gap-1'
+            }`}
+          >
+            {visibleMiddleItems.length === 1 ? (
+              <div className="w-1/2 px-0.5">
+                {renderNavButton(visibleMiddleItems[0])}
+              </div>
+            ) : (
+              visibleMiddleItems.map((item) => renderNavButton(item))
+            )}
+          </div>
+
+          {/* Right Corner Anchor: More / Cycle Middle Buttons */}
+          <button
+            type="button"
+            onClick={() =>
+              setMiddlePage((prev) =>
+                middlePages.length > 0 ? (prev + 1) % middlePages.length : 0
+              )
+            }
+            aria-label="আরো বাটন দেখুন"
+            title="আরো বাটন"
+            className={`min-h-[50px] w-full px-1 rounded-full flex flex-col items-center justify-center gap-0.5 transition-all duration-200 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${
+              isDarkTheme
+                ? 'text-white/80 hover:text-white hover:bg-white/10 focus-visible:ring-white/70'
+                : 'text-slate-700 hover:text-slate-950 hover:bg-slate-900/5 focus-visible:ring-slate-900/40'
+            }`}
+          >
+            <LayoutGrid className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
+            <span className="text-[10px] font-semibold leading-none">আরো</span>
+            {middlePages.length > 1 && (
+              <span className="flex items-center gap-0.5 pt-0.5" aria-hidden="true">
+                {middlePages.map((_, idx) => (
+                  <span
+                    key={idx}
+                    className={`h-1 rounded-full transition-all duration-200 ${
+                      idx === safeMiddlePage
+                        ? isDarkTheme
+                          ? 'w-2.5 bg-white'
+                          : 'w-2.5 bg-slate-900'
+                        : isDarkTheme
+                          ? 'w-1 bg-white/35'
+                          : 'w-1 bg-slate-300'
+                    }`}
+                  />
+                ))}
+              </span>
+            )}
+          </button>
         </div>
       </nav>
     </div>

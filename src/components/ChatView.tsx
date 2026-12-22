@@ -195,10 +195,24 @@ export default function ChatView({
     return unsub;
   }, [activeConvId, activeConversationExists, onError]);
 
-  // Auto-scroll to newest message
+  // Auto-scroll to newest message (including when mobile keyboard opens)
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const handleViewportChange = () => {
+      if (document.activeElement instanceof HTMLInputElement) {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }
+    };
+    vv.addEventListener('resize', handleViewportChange);
+    return () => {
+      vv.removeEventListener('resize', handleViewportChange);
+    };
+  }, []);
 
   const ensureActiveConversation = async (): Promise<string> => {
     const activeConv = conversations.find((c) => c.id === activeConvId);
@@ -484,7 +498,7 @@ export default function ChatView({
       </div>
 
       {/* Chat Area */}
-      <div className="bg-white border border-slate-200 rounded-2xl flex flex-col overflow-hidden flex-1 min-h-[420px] max-h-[68vh]">
+      <div className="bg-white border border-slate-200 rounded-2xl flex flex-col overflow-hidden flex-1 min-h-[260px] max-h-[calc(var(--app-vvh,100dvh)-180px)]">
         {/* Messages List */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 flex flex-col gap-3 bg-slate-50/60">
           {messages.length === 0 ? (

@@ -4,7 +4,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, GraduationCap, Menu, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, GraduationCap, Menu, X } from 'lucide-react';
 import AdminPanel, { type AdminSubPage } from './components/AdminPanel';
 import AiChatPage from './components/AiChatPage';
 import ChatView from './components/ChatView';
@@ -42,11 +42,13 @@ import {
   removeGalleryImageFromFirestore,
   resetQuizLeaderboardEntryFromFirestore,
   resetTodayQuizLeaderboardFromFirestore,
+  saveAiHomeConfigToFirestore,
   saveMarksheetToFirestore,
   saveUserProfileToFirestore,
   fetchContacts,
   fetchGalleryImages,
   fetchQuizQuestions,
+  subscribeAiHomeConfig,
   subscribeDirectoryEntries,
   subscribeMarksheets,
   subscribePhotoPosts,
@@ -59,6 +61,10 @@ import {
   updateDirectoryEntryInFirestore,
   updateQuizQuestionInFirestore,
 } from './services/firestoreService';
+import {
+  DEFAULT_AI_HOME_CONFIG,
+  type AiHomeConfig,
+} from './types/ai';
 import {
   USER_PROFILE_SLOTS,
   createDefaultUserProfiles,
@@ -299,6 +305,100 @@ function SchoolApp() {
     };
   }, []);
 
+  // Global mobile keyboard handling: keep visualViewport height variables synced
+  // and scroll any focused text field comfortably above the on-screen keyboard.
+  useEffect(() => {
+    const NON_TEXT_INPUTS = new Set([
+      'button',
+      'checkbox',
+      'color',
+      'file',
+      'hidden',
+      'image',
+      'radio',
+      'range',
+      'reset',
+      'submit',
+    ]);
+
+    const isEditableField = (el: Element | null): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+        return true;
+      }
+      if (el instanceof HTMLInputElement) {
+        return !NON_TEXT_INPUTS.has((el.type || 'text').toLowerCase());
+      }
+      return el.isContentEditable;
+    };
+
+    const timerIds: number[] = [];
+    const scheduleTimer = (fn: () => void, ms: number) => {
+      const id = window.setTimeout(fn, ms);
+      timerIds.push(id);
+    };
+
+    const scrollFocusedIntoView = () => {
+      const activeEl = document.activeElement;
+      if (!isEditableField(activeEl)) return;
+      activeEl.scrollIntoView({
+        block: 'center',
+        inline: 'nearest',
+        behavior: 'smooth',
+      });
+    };
+
+    const syncViewportVars = () => {
+      const rootStyle = document.documentElement.style;
+      const vv = window.visualViewport;
+      if (!vv) {
+        rootStyle.setProperty('--app-vvh', '100dvh');
+        rootStyle.setProperty('--app-keyboard-inset', '0px');
+        return;
+      }
+
+      const vvh = Math.max(240, Math.round(vv.height));
+      const layoutHeight = window.innerHeight || document.documentElement.clientHeight;
+      const rawInset = Math.round(layoutHeight - vv.height - vv.offsetTop);
+      const keyboardInset = rawInset > 40 ? rawInset : 0;
+
+      rootStyle.setProperty('--app-vvh', `${vvh}px`);
+      rootStyle.setProperty('--app-keyboard-inset', `${keyboardInset}px`);
+
+      if (keyboardInset > 40 && isEditableField(document.activeElement)) {
+        window.requestAnimationFrame(scrollFocusedIntoView);
+      }
+    };
+
+    const handleFocusIn = (event: FocusEvent) => {
+      if (!isEditableField(event.target as Element | null)) return;
+      scheduleTimer(scrollFocusedIntoView, 110);
+      scheduleTimer(scrollFocusedIntoView, 290);
+    };
+
+    const handleFocusOut = () => {
+      scheduleTimer(syncViewportVars, 80);
+    };
+
+    syncViewportVars();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', syncViewportVars);
+    vv?.addEventListener('scroll', syncViewportVars);
+    window.addEventListener('resize', syncViewportVars);
+    document.addEventListener('focusin', handleFocusIn);
+    document.addEventListener('focusout', handleFocusOut);
+
+    return () => {
+      timerIds.forEach((id) => window.clearTimeout(id));
+      vv?.removeEventListener('resize', syncViewportVars);
+      vv?.removeEventListener('scroll', syncViewportVars);
+      window.removeEventListener('resize', syncViewportVars);
+      document.removeEventListener('focusin', handleFocusIn);
+      document.removeEventListener('focusout', handleFocusOut);
+      document.documentElement.style.setProperty('--app-keyboard-inset', '0px');
+    };
+  }, []);
+
   const handleLogout = useCallback(() => {
     const token = authSession?.token;
     setAuthSession(null);
@@ -327,6 +427,9 @@ function SchoolApp() {
   >([]);
   const [photoPosts, setPhotoPosts] = useState<PhotoPost[]>([]);
   const [videoPosts, setVideoPosts] = useState<VideoPost[]>([]);
+  const [aiHomeConfig, setAiHomeConfig] = useState<AiHomeConfig>(
+    DEFAULT_AI_HOME_CONFIG
+  );
   const [userProfiles, setUserProfiles] = useState<UserProfile[]>(() =>
     createDefaultUserProfiles()
   );
@@ -374,6 +477,9 @@ function SchoolApp() {
   const needsVideoPosts =
     (activePage === 'student-posts' && feedTab === 'videos') ||
     (activePage === 'admin' && adminSubPage === 'upload');
+  const needsAiConfig =
+    activePage === 'ai-chat' ||
+    (activePage === 'admin' && adminSubPage === 'ai-config');
 
   const [loadedSlices, setLoadedSlices] = useState({
     gallery: true,
@@ -383,6 +489,7 @@ function SchoolApp() {
     quiz: false,
     photoPosts: false,
     videoPosts: false,
+    aiConfig: false,
   });
 
   useEffect(() => {
@@ -395,6 +502,7 @@ function SchoolApp() {
         quiz: prev.quiz || needsQuiz,
         photoPosts: prev.photoPosts || needsPhotoPosts,
         videoPosts: prev.videoPosts || needsVideoPosts,
+        aiConfig: prev.aiConfig || needsAiConfig,
       };
       if (
         next.gallery === prev.gallery &&
@@ -403,7 +511,8 @@ function SchoolApp() {
         next.marksheets === prev.marksheets &&
         next.quiz === prev.quiz &&
         next.photoPosts === prev.photoPosts &&
-        next.videoPosts === prev.videoPosts
+        next.videoPosts === prev.videoPosts &&
+        next.aiConfig === prev.aiConfig
       ) {
         return prev;
       }
@@ -417,6 +526,7 @@ function SchoolApp() {
     needsQuiz,
     needsPhotoPosts,
     needsVideoPosts,
+    needsAiConfig,
   ]);
 
   // Tiny core listener (5 profile docs) always active for active-user identity & avatars
@@ -507,6 +617,11 @@ function SchoolApp() {
     if (!loadedSlices.videoPosts) return;
     return subscribeVideoPosts(setVideoPosts, setRuntimeError);
   }, [loadedSlices.videoPosts]);
+
+  useEffect(() => {
+    if (!loadedSlices.aiConfig) return;
+    return subscribeAiHomeConfig(setAiHomeConfig, setRuntimeError);
+  }, [loadedSlices.aiConfig]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -950,10 +1065,10 @@ function SchoolApp() {
     userProfiles.find((p) => p.id === activeUserId) ?? userProfiles[0];
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900 pb-[var(--app-keyboard-inset,0px)]">
       <div className="sticky top-0 z-40 w-full px-3 pt-3 sm:px-6 sm:pt-4 pointer-events-none">
         <header className="pointer-events-auto max-w-5xl mx-auto bg-white border border-slate-200/90 rounded-2xl shadow-[0_10px_28px_-6px_rgba(15,23,42,0.14),0_4px_10px_-2px_rgba(15,23,42,0.06)]">
-          <div className="px-3 sm:px-5 h-16 sm:h-[72px] grid grid-cols-[44px_1fr_auto] items-center gap-2 sm:gap-4">
+          <div className="px-3 sm:px-5 h-16 sm:h-[72px] grid grid-cols-[44px_1fr_44px] items-center gap-2 sm:gap-4">
             <button
               type="button"
               onClick={handleHeaderLeftClick}
@@ -971,30 +1086,11 @@ function SchoolApp() {
               )}
             </button>
 
-            <span className="text-[17px] sm:text-2xl md:text-[26px] font-bold tracking-tight text-slate-900 text-center whitespace-nowrap truncate">
+            <span className="text-xl sm:text-2xl md:text-[26px] font-bold tracking-tight text-slate-900 text-center whitespace-nowrap truncate">
               কুড়িঘর শিশু একাডেমী
             </span>
 
-            <div
-              className="relative justify-self-end shrink-0 flex items-center gap-1 sm:gap-1.5"
-              ref={menuContainerRef}
-            >
-              <button
-                type="button"
-                onClick={openAiChat}
-                aria-label="AI চ্যাট"
-                aria-current={activePage === 'ai-chat' ? 'page' : undefined}
-                title="AI সহকারী"
-                className={`inline-flex items-center justify-center gap-1.5 h-11 px-2.5 sm:px-3.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 ${
-                  activePage === 'ai-chat'
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-800 hover:bg-slate-200'
-                }`}
-              >
-                <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>AI</span>
-              </button>
-
+            <div className="relative justify-self-end shrink-0" ref={menuContainerRef}>
               <button
                 type="button"
                 onClick={() => setMenuOpen((prev) => !prev)}
@@ -1099,7 +1195,7 @@ function SchoolApp() {
           />
         )}
         {activePage === 'ai-chat' && (
-          <AiChatPage activeUser={activeUserProfile} />
+          <AiChatPage activeUser={activeUserProfile} homeConfig={aiHomeConfig} />
         )}
         {activePage === 'student-quiz' && (
           <div className="flex-1 w-full pb-24">
@@ -1181,6 +1277,8 @@ function SchoolApp() {
             onDeleteQuizQuestion={handleDeleteQuizQuestion}
             onResetAllTodayPlays={handleResetAllTodayPlays}
             onResetSingleUserPlay={handleResetSingleUserPlay}
+            aiHomeConfig={aiHomeConfig}
+            onSaveAiHomeConfig={saveAiHomeConfigToFirestore}
             onOpenStudentPanel={() => navigateTo('student')}
             onOpenContact={() => openContactFrom('admin')}
             onOpenVoiceTool={() => setVoiceToolOpen(true)}
@@ -1230,6 +1328,7 @@ function SchoolApp() {
           onSelectHome={handleOpenHomeTab}
           onSelectContact={() => openContactFrom('student')}
           onSelectPosts={handleOpenPostsTab}
+          onSelectAi={openAiChat}
           onSelectSettings={handleOpenProfilePage}
           onSelectQuiz={() => navigateTo('student-quiz')}
           onSelectVideos={handleOpenVideosTab}

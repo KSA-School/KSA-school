@@ -39,6 +39,11 @@ import {
 } from '../types/directory';
 import type { GalleryImage } from '../types/gallery';
 import {
+  DEFAULT_AI_HOME_CONFIG,
+  sanitizeAiHomeConfig,
+  type AiHomeConfig,
+} from '../types/ai';
+import {
   uploadAudioWithFallback,
   uploadImageWithFallback,
 } from '../utils/mediaUpload';
@@ -2099,7 +2104,74 @@ export async function deleteVideoCommentFromFirestore(
   }
 }
 
+const AI_HOME_CONFIG_PATH = 'appConfig/ai_home';
 
+export function subscribeAiHomeConfig(
+  onData: (config: AiHomeConfig) => void,
+  onError: (err: Error) => void
+): () => void {
+  const ref = doc(db, 'appConfig', 'ai_home');
 
+  return onSnapshot(
+    ref,
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onData(DEFAULT_AI_HOME_CONFIG);
+        return;
+      }
+      const data = snapshot.data();
+      onData(
+        sanitizeAiHomeConfig({
+          welcomeTitle:
+            typeof data.welcomeTitle === 'string'
+              ? data.welcomeTitle
+              : DEFAULT_AI_HOME_CONFIG.welcomeTitle,
+          welcomeSubtitle:
+            typeof data.welcomeSubtitle === 'string'
+              ? data.welcomeSubtitle
+              : DEFAULT_AI_HOME_CONFIG.welcomeSubtitle,
+          starterPrompts: Array.isArray(data.starterPrompts)
+            ? data.starterPrompts.filter(
+                (p): p is string => typeof p === 'string'
+              )
+            : DEFAULT_AI_HOME_CONFIG.starterPrompts,
+        })
+      );
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, AI_HOME_CONFIG_PATH);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
 
-
+export async function saveAiHomeConfigToFirestore(
+  config: AiHomeConfig
+): Promise<void> {
+  const clean = sanitizeAiHomeConfig(config);
+  const ref = doc(db, 'appConfig', 'ai_home');
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        welcomeTitle: clean.welcomeTitle,
+        welcomeSubtitle: clean.welcomeSubtitle,
+        starterPrompts: clean.starterPrompts,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        welcomeTitle: clean.welcomeTitle,
+        welcomeSubtitle: clean.welcomeSubtitle,
+        starterPrompts: clean.starterPrompts,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, AI_HOME_CONFIG_PATH);
+  }
+}

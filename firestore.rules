@@ -664,6 +664,51 @@ service cloud.firestore {
       }
     }
 
+    function isValidAiHomeConfig(data) {
+      return data.keys().hasAll([
+          'welcomeTitle', 'welcomeSubtitle', 'starterPrompts', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'welcomeTitle', 'welcomeSubtitle', 'starterPrompts', 'createdAt', 'updatedAt'
+        ]) &&
+        data.welcomeTitle is string &&
+        data.welcomeTitle.size() >= 1 &&
+        data.welcomeTitle.size() <= 120 &&
+        data.welcomeSubtitle is string &&
+        data.welcomeSubtitle.size() <= 300 &&
+        data.starterPrompts is list &&
+        data.starterPrompts.size() <= 6 &&
+        (
+          data.starterPrompts.size() == 0 ||
+          (
+            data.starterPrompts[0] is string &&
+            data.starterPrompts[0].size() >= 1 &&
+            data.starterPrompts[0].size() <= 160
+          )
+        ) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /appConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'ai_home';
+      allow list: if false;
+      allow create: if isValidId(configId) &&
+        configId == 'ai_home' &&
+        isValidAiHomeConfig(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(configId) &&
+        configId == 'ai_home' &&
+        isValidAiHomeConfig(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'welcomeTitle', 'welcomeSubtitle', 'starterPrompts', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
     match /userAccess/{accessId} {
       allow read, write: if false;
     }
