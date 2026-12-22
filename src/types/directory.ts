@@ -11,6 +11,8 @@ export const CLASS_OPTIONS = [
 
 export type ClassOption = (typeof CLASS_OPTIONS)[number];
 
+export type DirectoryStatus = 'pending' | 'applied' | 'approved';
+
 export interface DirectoryEntry {
   id: string;
   name: string;
@@ -20,9 +22,11 @@ export interface DirectoryEntry {
   fatherName: string;
   motherName: string;
   mobile: string;
+  mobileNormalized?: string;
   gmail: string;
   photoDataUrl: string;
   approved: boolean;
+  status?: DirectoryStatus;
   createdBy: string;
   createdAt: number;
 }
@@ -134,30 +138,52 @@ export interface ChatMessage {
   createdAt: number;
 }
 
-export interface StudentDirectoryIndexItem {
-  id: string;
+export const USER_PROFILE_SLOTS = [
+  { id: 'user-1', slotNumber: 1, defaultLabel: 'ব্যবহারকারী ১', shortLabel: '১' },
+  { id: 'user-2', slotNumber: 2, defaultLabel: 'ব্যবহারকারী ২', shortLabel: '২' },
+  { id: 'user-3', slotNumber: 3, defaultLabel: 'ব্যবহারকারী ৩', shortLabel: '৩' },
+  { id: 'user-4', slotNumber: 4, defaultLabel: 'ব্যবহারকারী ৪', shortLabel: '৪' },
+  { id: 'user-5', slotNumber: 5, defaultLabel: 'ব্যবহারকারী ৫', shortLabel: '৫' },
+] as const;
+
+export type UserProfileSlotId = (typeof USER_PROFILE_SLOTS)[number]['id'];
+
+export interface UserProfile {
+  id: UserProfileSlotId;
+  slotNumber: 1 | 2 | 3 | 4 | 5;
   name: string;
   roll: string;
+  className: ClassOption | '';
   memberId: string;
-  className: ClassOption;
+  mobile: string;
+  fatherName: string;
+  motherName: string;
   photoDataUrl: string;
-  approved: boolean;
-  isClaimed: boolean;
-  updatedAt: number;
-}
-
-export interface OtpSettings {
-  otpCode: string;
-  updatedBy: string;
-  updatedAt: number;
-}
-
-export interface StudentProfile {
-  uid: string;
-  studentId: string;
-  email: string;
-  otpVerified: boolean;
-  submittedOtp: string;
   createdAt: number;
   updatedAt: number;
 }
+
+export function createDefaultUserProfiles(): UserProfile[] {
+  return USER_PROFILE_SLOTS.map((slot) => ({
+    id: slot.id,
+    slotNumber: slot.slotNumber,
+    name: '',
+    roll: '',
+    className: '',
+    memberId: '',
+    mobile: '',
+    fatherName: '',
+    motherName: '',
+    photoDataUrl: '',
+    createdAt: 0,
+    updatedAt: 0,
+  }));
+}
+
+export function getUserProfileDisplayName(profile: UserProfile): string {
+  const clean = profile.name.trim();
+  if (clean) return clean;
+  const slot = USER_PROFILE_SLOTS.find((s) => s.id === profile.id);
+  return slot ? slot.defaultLabel : 'ব্যবহারকারী';
+}
+

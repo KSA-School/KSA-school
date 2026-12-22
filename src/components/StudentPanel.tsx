@@ -1,50 +1,45 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { Camera, Image as ImageIcon, Phone, Settings, Trophy } from 'lucide-react';
 import {
-  FileSpreadsheet,
-  Image as ImageIcon,
-  ImagePlus,
-  LogOut,
-  Phone,
-  UserPlus,
-} from 'lucide-react';
-import type { User } from 'firebase/auth';
-import type {
-  DirectoryEntry,
-  StudentProfile,
-  UserAccess,
+  getUserProfileDisplayName,
+  type UserProfile,
+  type UserProfileSlotId,
 } from '../types/directory';
 import type { GalleryImage } from '../types/gallery';
-import OtpVerificationModal from './OtpVerificationModal';
+import { toBengaliDigits } from '../utils/bengali';
 import { PWAInstallFloatingButton } from './PWAInstallButton';
+import ResultCountdownBanner from './ResultCountdownBanner';
 
 interface StudentPanelProps {
   images: GalleryImage[];
-  user: User | null;
-  isAdmin: boolean;
-  ownAccess: UserAccess | null;
-  studentProfile: StudentProfile | null;
-  claimedEntry: DirectoryEntry | null;
-  authError: string | null;
-  onSignOut: () => Promise<void>;
-  onVerifyOtp: (otpCode: string) => Promise<void>;
-  onChangeStudentId: () => void;
+  profiles: UserProfile[];
+  activeUserId: UserProfileSlotId;
+  showCountdownBanner?: boolean;
+  onSelectUser: (id: UserProfileSlotId) => void;
   onOpenContact: () => void;
-  onOpenDelegatedPage: (page: 'addStudent' | 'uploadImage' | 'marksheet') => void;
+  onOpenQuiz: () => void;
+  onOpenPosts: () => void;
+  onOpenSettings: () => void;
 }
+
+const SLOT_AVATAR_STYLES = [
+  'bg-sky-600 text-white',
+  'bg-emerald-600 text-white',
+  'bg-violet-600 text-white',
+  'bg-amber-600 text-white',
+  'bg-rose-600 text-white',
+] as const;
 
 export default function StudentPanel({
   images,
-  user,
-  isAdmin,
-  ownAccess,
-  studentProfile,
-  claimedEntry,
-  authError,
-  onSignOut,
-  onVerifyOtp,
-  onChangeStudentId,
+  profiles,
+  activeUserId,
+  showCountdownBanner = true,
+  onSelectUser,
   onOpenContact,
-  onOpenDelegatedPage,
+  onOpenQuiz,
+  onOpenPosts,
+  onOpenSettings,
 }: StudentPanelProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
@@ -137,18 +132,13 @@ export default function StudentPanel({
     setIsPaused(false);
   };
 
-  const showAddStudentBtn = Boolean(ownAccess?.buttons.addStudent);
-  const showUploadBtn = Boolean(ownAccess?.buttons.uploadImage);
-  const showMarksheetBtn = Boolean(ownAccess?.buttons.marksheet);
-
-  const shouldShowOtpModal = Boolean(
-    user && !isAdmin && studentProfile && !studentProfile.otpVerified
-  );
+  const activeProfile =
+    profiles.find((p) => p.id === activeUserId) ?? profiles[0];
 
   return (
     <section
       aria-label="শিক্ষার্থী প্যানেল"
-      className="w-full max-w-5xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-24 flex flex-col items-center gap-8"
+      className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-24 flex flex-col items-center gap-5 sm:gap-6"
     >
       <div
         className="w-full max-w-[780px] aspect-[3/2] bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm relative select-none"
@@ -226,95 +216,126 @@ export default function StudentPanel({
         )}
       </div>
 
-      <div className="flex flex-wrap items-start justify-center gap-5 sm:gap-7">
-        {showAddStudentBtn && (
-          <button
-            type="button"
-            onClick={() => onOpenDelegatedPage('addStudent')}
-            className="group flex flex-col items-center gap-2.5 p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
-          >
-            <span className="w-16 h-16 sm:w-20 sm:h-20 rounded-[22px] bg-gradient-to-br from-slate-800 to-slate-950 text-white shadow-md ring-1 ring-black/10 flex items-center justify-center transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
-              <UserPlus className="w-7 h-7 sm:w-8 sm:h-8" aria-hidden="true" />
-            </span>
-            <span className="text-sm font-semibold text-slate-900 whitespace-nowrap">
-              শিক্ষার্থী যোগ
-            </span>
-          </button>
-        )}
+      {/* Demo Result Countdown Timer Banner */}
+      {showCountdownBanner && <ResultCountdownBanner />}
 
+      {/* Home Page Action Buttons — Balanced 2x2 on mobile, 4-in-a-row on desktop */}
+      <div className="w-full max-w-[560px] grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
         <button
           type="button"
           onClick={onOpenContact}
-          className="group flex flex-col items-center gap-2.5 p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
+          className="group flex flex-col items-center gap-2 p-2.5 sm:p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
         >
-          <span className="w-16 h-16 sm:w-20 sm:h-20 rounded-[22px] bg-gradient-to-br from-slate-800 to-slate-950 text-white shadow-md ring-1 ring-black/10 flex items-center justify-center transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
-            <Phone className="w-7 h-7 sm:w-8 sm:h-8" aria-hidden="true" />
+          <span className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-[20px] bg-gradient-to-br from-slate-800 to-slate-950 text-white shadow-md ring-1 ring-black/10 flex items-center justify-center transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
+            <Phone className="w-7 h-7" aria-hidden="true" />
           </span>
           <span className="text-sm font-semibold text-slate-900 whitespace-nowrap">
             যোগাযোগ
           </span>
         </button>
 
-        {showUploadBtn && (
-          <button
-            type="button"
-            onClick={() => onOpenDelegatedPage('uploadImage')}
-            className="group flex flex-col items-center gap-2.5 p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
-          >
-            <span className="w-16 h-16 sm:w-20 sm:h-20 rounded-[22px] bg-gradient-to-br from-slate-800 to-slate-950 text-white shadow-md ring-1 ring-black/10 flex items-center justify-center transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
-              <ImagePlus className="w-7 h-7 sm:w-8 sm:h-8" aria-hidden="true" />
-            </span>
-            <span className="text-sm font-semibold text-slate-900 whitespace-nowrap">
-              ছবি আপলোড
-            </span>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={onOpenQuiz}
+          className="group flex flex-col items-center gap-2 p-2.5 sm:p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
+        >
+          <span className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-[20px] bg-gradient-to-br from-indigo-600 to-indigo-800 text-white shadow-md ring-1 ring-black/10 flex items-center justify-center transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
+            <Trophy className="w-7 h-7" aria-hidden="true" />
+          </span>
+          <span className="text-sm font-semibold text-slate-900 whitespace-nowrap">
+            কুইজ গেইম
+          </span>
+        </button>
 
-        {showMarksheetBtn && (
-          <button
-            type="button"
-            onClick={() => onOpenDelegatedPage('marksheet')}
-            className="group flex flex-col items-center gap-2.5 p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
-          >
-            <span className="w-16 h-16 sm:w-20 sm:h-20 rounded-[22px] bg-gradient-to-br from-slate-800 to-slate-950 text-white shadow-md ring-1 ring-black/10 flex items-center justify-center transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
-              <FileSpreadsheet
-                className="w-7 h-7 sm:w-8 sm:h-8"
-                aria-hidden="true"
-              />
-            </span>
-            <span className="text-sm font-semibold text-slate-900 whitespace-nowrap">
-              মার্কশীট
-            </span>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={onOpenPosts}
+          className="group flex flex-col items-center gap-2 p-2.5 sm:p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
+        >
+          <span className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-[20px] bg-gradient-to-br from-rose-500 to-rose-700 text-white shadow-md ring-1 ring-black/10 flex items-center justify-center transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
+            <Camera className="w-7 h-7" aria-hidden="true" />
+          </span>
+          <span className="text-sm font-semibold text-slate-900 whitespace-nowrap">
+            ছবি পোস্ট
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="group flex flex-col items-center gap-2 p-2.5 sm:p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
+        >
+          <span className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-[20px] bg-gradient-to-br from-emerald-600 to-emerald-800 text-white shadow-md ring-1 ring-black/10 flex items-center justify-center transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
+            <Settings className="w-7 h-7" aria-hidden="true" />
+          </span>
+          <span className="text-sm font-semibold text-slate-900 whitespace-nowrap">
+            সেটিংস
+          </span>
+        </button>
       </div>
 
-      <div className="flex flex-col items-center gap-2.5">
-        {authError && (
-          <p className="text-xs font-medium text-red-600 text-center">
-            {authError}
-          </p>
-        )}
-        {user && (
-          <button
-            type="button"
-            onClick={() => void onSignOut()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl text-xs font-medium text-slate-500 hover:text-slate-900 hover:bg-white/80 transition-colors cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>লগআউট</span>
-          </button>
-        )}
-      </div>
+      {/* Compact 5 User Selector */}
+      <div className="mt-auto w-full max-w-[780px] bg-white border border-slate-200 rounded-2xl p-2.5 sm:p-3 shadow-[0_4px_14px_-4px_rgba(15,23,42,0.08)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2 px-1">
+          <span className="text-[11px] font-semibold text-slate-500">
+            ব্যবহারকারী নির্বাচন
+          </span>
+          {activeProfile && (
+            <span className="text-[11px] font-semibold text-slate-800 tabular-nums">
+              {getUserProfileDisplayName(activeProfile)}
+              {activeProfile.roll ? ` · রোল ${activeProfile.roll}` : ''}
+              {activeProfile.className ? ` · ${activeProfile.className}` : ''}
+            </span>
+          )}
+        </div>
 
-      <OtpVerificationModal
-        isOpen={shouldShowOtpModal}
-        entry={claimedEntry}
-        userEmail={user?.email ?? ''}
-        onVerifyOtp={onVerifyOtp}
-        onChangeStudentId={onChangeStudentId}
-        onSignOut={onSignOut}
-      />
+        <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
+          {profiles.map((profile, idx) => {
+            const isActive = profile.id === activeUserId;
+            const displayName = getUserProfileDisplayName(profile);
+            const avatarStyle =
+              SLOT_AVATAR_STYLES[idx % SLOT_AVATAR_STYLES.length];
+            const avatarLetter = profile.name.trim()
+              ? profile.name.trim().charAt(0)
+              : toBengaliDigits(profile.slotNumber);
+
+            return (
+              <button
+                key={profile.id}
+                type="button"
+                onClick={() => onSelectUser(profile.id)}
+                aria-pressed={isActive}
+                aria-label={`${displayName} হিসেবে ব্যবহার করুন`}
+                className={`flex flex-col items-center justify-center gap-1 px-1 py-2 rounded-xl border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 ${
+                  isActive
+                    ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
+                    : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100 hover:border-slate-300'
+                }`}
+              >
+                {profile.photoDataUrl ? (
+                  <img
+                    src={profile.photoDataUrl}
+                    alt={displayName}
+                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover border border-white/40 shrink-0"
+                  />
+                ) : (
+                  <span
+                    className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full text-xs sm:text-sm font-bold flex items-center justify-center shrink-0 ${
+                      isActive ? 'bg-white text-slate-900' : avatarStyle
+                    }`}
+                  >
+                    {avatarLetter}
+                  </span>
+                )}
+
+                <span className="text-[11px] font-semibold truncate max-w-full leading-tight">
+                  {displayName}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       <PWAInstallFloatingButton />
     </section>

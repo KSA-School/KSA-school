@@ -1,4 +1,4 @@
-export function compressChatImage(file: File, maxDim = 1080): Promise<string> {
+export function compressChatImage(file: File, maxDim = 800): Promise<string> {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
@@ -35,10 +35,10 @@ export function compressChatImage(file: File, maxDim = 1080): Promise<string> {
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-        let quality = 0.8;
+        let quality = 0.68;
         let dataUrl = canvas.toDataURL('image/jpeg', quality);
-        while (dataUrl.length > 680000 && quality > 0.35) {
-          quality -= 0.1;
+        while (dataUrl.length > 260000 && quality > 0.35) {
+          quality -= 0.08;
           dataUrl = canvas.toDataURL('image/jpeg', quality);
         }
 
@@ -100,7 +100,7 @@ export function pickSupportedAudioMimeType(): string {
   return '';
 }
 
-export function compressAvatarImage(file: File, size = 256): Promise<string> {
+export function compressAvatarImage(file: File, size = 192): Promise<string> {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
@@ -128,10 +128,10 @@ export function compressAvatarImage(file: File, size = 256): Promise<string> {
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
 
-        let quality = 0.82;
+        let quality = 0.72;
         let dataUrl = canvas.toDataURL('image/jpeg', quality);
-        while (dataUrl.length > 130000 && quality > 0.35) {
-          quality -= 0.1;
+        while (dataUrl.length > 65000 && quality > 0.35) {
+          quality -= 0.08;
           dataUrl = canvas.toDataURL('image/jpeg', quality);
         }
 

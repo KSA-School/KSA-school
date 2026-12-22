@@ -3,10 +3,13 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
+  increment,
   limit,
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -14,36 +17,46 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { ADMIN_EMAIL, db, handleFirestoreError, OperationType } from '../firebase';
+import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
-  ACCESS_BUTTON_OPTIONS,
   CLASS_OPTIONS,
   MARKSHEET_SUBJECTS,
   STUDENT_CLASS_OPTIONS,
+  USER_PROFILE_SLOTS,
+  createDefaultUserProfiles,
   type ChatMessage,
   type ChatMessageType,
   type ClassOption,
   type ContactEntry,
   type Conversation,
   type DirectoryEntry,
+  type DirectoryStatus,
   type Marksheet,
-  type MarksheetPermissions,
-  type OtpSettings,
   type StudentClassOption,
-  type StudentDirectoryIndexItem,
-  type StudentProfile,
-  type SubjectKey,
   type SubjectMarks,
-  type UserAccess,
-  type UserAccessButtons,
+  type UserProfile,
+  type UserProfileSlotId,
 } from '../types/directory';
 import type { GalleryImage } from '../types/gallery';
 import {
+  uploadAudioWithFallback,
+  uploadImageWithFallback,
+} from '../utils/mediaUpload';
+import type { PhotoComment, PhotoPost, VideoComment, VideoPost } from '../types/posts';
+import { parseYouTubeUrl } from '../utils/youtube';
+import {
+  extractAnswerTilesFromAnswer,
+  sanitizeAnswerTilesList,
+  type QuizLeaderboardEntry,
+  type QuizOptionIndex,
+  type QuizOptionItem,
+  type QuizQuestionInput,
+  type QuizQuestionItem,
+} from '../types/quiz';
+import {
   calculateMarksSummary,
-  createEmptyAccessButtons,
   createEmptySubjectMarks,
-  emailToAccessId,
-  normalizeOtpInput,
+  normalizePhoneToE164,
 } from '../utils/bengali';
 
 function toMillis(value: unknown): number {
@@ -66,25 +79,28 @@ function isValidStudentClassName(value: unknown): value is StudentClassOption {
   );
 }
 
-export async function checkUserIsAdmin(
-  uid: string,
-  email: string | null | undefined,
-  emailVerified: boolean
-): Promise<boolean> {
-  if (!emailVerified) return false;
-  if (email === ADMIN_EMAIL) return true;
-  const path = `admins/${uid}`;
+export async function fetchGalleryImages(): Promise<GalleryImage[]> {
+  const path = 'galleryImages';
   try {
-    const snap = await getDoc(doc(db, 'admins', uid));
-    return snap.exists();
+    const q = query(
+      collection(db, path),
+      where('isPublic', '==', true),
+      limit(15)
+    );
+    const snapshot = await getDocs(q);
+    const items: GalleryImage[] = snapshot.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        name: typeof data.name === 'string' ? data.name : '',
+        dataUrl: typeof data.dataUrl === 'string' ? data.dataUrl : '',
+        createdAt: toMillis(data.createdAt),
+      };
+    });
+    items.sort((a, b) => b.createdAt - a.createdAt);
+    return items;
   } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.toLowerCase().includes('permission')
-    ) {
-      return false;
-    }
-    handleFirestoreError(error, OperationType.GET, path);
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
@@ -96,7 +112,7 @@ export function subscribeGalleryImages(
   const q = query(
     collection(db, path),
     where('isPublic', '==', true),
-    limit(30)
+    limit(15)
   );
 
   return onSnapshot(
@@ -124,6 +140,45 @@ export function subscribeGalleryImages(
   );
 }
 
+function mapContactDocs(
+  docs: Array<{ id: string; data: () => Record<string, unknown> }>
+): ContactEntry[] {
+  const items: ContactEntry[] = [];
+  for (const d of docs) {
+    const data = d.data();
+    if (!isValidClassName(data.className)) continue;
+    items.push({
+      id: d.id,
+      name: typeof data.name === 'string' ? data.name : '',
+      roll: typeof data.roll === 'string' ? data.roll : '',
+      memberId: typeof data.memberId === 'string' ? data.memberId : '',
+      className: data.className,
+      mobile: typeof data.mobile === 'string' ? data.mobile : '',
+      gmail: typeof data.gmail === 'string' ? data.gmail : '',
+      photoDataUrl:
+        typeof data.photoDataUrl === 'string' ? data.photoDataUrl : '',
+      createdAt: toMillis(data.createdAt),
+    });
+  }
+  items.sort((a, b) => b.createdAt - a.createdAt);
+  return items;
+}
+
+export async function fetchContacts(): Promise<ContactEntry[]> {
+  const path = 'contacts';
+  try {
+    const q = query(
+      collection(db, path),
+      where('isPublic', '==', true),
+      limit(200)
+    );
+    const snapshot = await getDocs(q);
+    return mapContactDocs(snapshot.docs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
 export function subscribeContacts(
   onData: (contacts: ContactEntry[]) => void,
   onError: (err: Error) => void
@@ -138,25 +193,7 @@ export function subscribeContacts(
   return onSnapshot(
     q,
     (snapshot) => {
-      const items: ContactEntry[] = [];
-      for (const d of snapshot.docs) {
-        const data = d.data();
-        if (!isValidClassName(data.className)) continue;
-        items.push({
-          id: d.id,
-          name: typeof data.name === 'string' ? data.name : '',
-          roll: typeof data.roll === 'string' ? data.roll : '',
-          memberId: typeof data.memberId === 'string' ? data.memberId : '',
-          className: data.className,
-          mobile: typeof data.mobile === 'string' ? data.mobile : '',
-          gmail: typeof data.gmail === 'string' ? data.gmail : '',
-          photoDataUrl:
-            typeof data.photoDataUrl === 'string' ? data.photoDataUrl : '',
-          createdAt: toMillis(data.createdAt),
-        });
-      }
-      items.sort((a, b) => b.createdAt - a.createdAt);
-      onData(items);
+      onData(mapContactDocs(snapshot.docs));
     },
     (error) => {
       try {
@@ -166,6 +203,40 @@ export function subscribeContacts(
       }
     }
   );
+}
+
+function parseDirectoryEntryDoc(
+  id: string,
+  data: Record<string, unknown>
+): DirectoryEntry | null {
+  if (!isValidClassName(data.className)) return null;
+  const approved = Boolean(data.approved);
+  const rawStatus = data.status;
+  const status: DirectoryStatus =
+    rawStatus === 'pending' || rawStatus === 'applied' || rawStatus === 'approved'
+      ? rawStatus
+      : approved
+        ? 'approved'
+        : 'pending';
+  return {
+    id,
+    name: typeof data.name === 'string' ? data.name : '',
+    roll: typeof data.roll === 'string' ? data.roll : '',
+    memberId: typeof data.memberId === 'string' ? data.memberId : '',
+    className: data.className,
+    fatherName: typeof data.fatherName === 'string' ? data.fatherName : '',
+    motherName: typeof data.motherName === 'string' ? data.motherName : '',
+    mobile: typeof data.mobile === 'string' ? data.mobile : '',
+    mobileNormalized:
+      typeof data.mobileNormalized === 'string' ? data.mobileNormalized : '',
+    gmail: typeof data.gmail === 'string' ? data.gmail : '',
+    photoDataUrl:
+      typeof data.photoDataUrl === 'string' ? data.photoDataUrl : '',
+    approved,
+    status,
+    createdBy: typeof data.createdBy === 'string' ? data.createdBy : '',
+    createdAt: toMillis(data.createdAt),
+  };
 }
 
 export function subscribeDirectoryEntries(
@@ -184,24 +255,8 @@ export function subscribeDirectoryEntries(
     (snapshot) => {
       const items: DirectoryEntry[] = [];
       for (const d of snapshot.docs) {
-        const data = d.data();
-        if (!isValidClassName(data.className)) continue;
-        items.push({
-          id: d.id,
-          name: typeof data.name === 'string' ? data.name : '',
-          roll: typeof data.roll === 'string' ? data.roll : '',
-          memberId: typeof data.memberId === 'string' ? data.memberId : '',
-          className: data.className,
-          fatherName: typeof data.fatherName === 'string' ? data.fatherName : '',
-          motherName: typeof data.motherName === 'string' ? data.motherName : '',
-          mobile: typeof data.mobile === 'string' ? data.mobile : '',
-          gmail: typeof data.gmail === 'string' ? data.gmail : '',
-          photoDataUrl:
-            typeof data.photoDataUrl === 'string' ? data.photoDataUrl : '',
-          approved: Boolean(data.approved),
-          createdBy: typeof data.createdBy === 'string' ? data.createdBy : '',
-          createdAt: toMillis(data.createdAt),
-        });
+        const parsed = parseDirectoryEntryDoc(d.id, d.data());
+        if (parsed) items.push(parsed);
       }
       onData(items);
     },
@@ -217,20 +272,33 @@ export function subscribeDirectoryEntries(
 
 export async function addGalleryImagesToFirestore(
   images: Array<{ id: string; name: string; dataUrl: string }>,
-  uid: string
+  actorId = 'admin'
 ): Promise<void> {
   const path = 'galleryImages';
-  try {
-    const batch = writeBatch(db);
-    for (const img of images) {
+  const preparedImages = await Promise.all(
+    images.map(async (img) => {
       const safeName = (img.name.trim() || 'image.jpg').slice(0, 120);
       if (img.dataUrl.length < 20 || img.dataUrl.length > 750000) {
         throw new Error('ছবির আকার সীমার বাইরে।');
       }
+      const uploadedUrl = await uploadImageWithFallback(
+        img.dataUrl,
+        'ksa-gallery'
+      );
+      if (uploadedUrl.length < 20 || uploadedUrl.length > 750000) {
+        throw new Error('ছবির আকার সীমার বাইরে।');
+      }
+      return { id: img.id, name: safeName, dataUrl: uploadedUrl };
+    })
+  );
+
+  try {
+    const batch = writeBatch(db);
+    for (const img of preparedImages) {
       batch.set(doc(db, path, img.id), {
-        name: safeName,
+        name: img.name,
         dataUrl: img.dataUrl,
-        uploadedBy: uid,
+        uploadedBy: actorId,
         isPublic: true,
         createdAt: serverTimestamp(),
       });
@@ -250,75 +318,42 @@ export async function removeGalleryImageFromFirestore(id: string): Promise<void>
   }
 }
 
-function buildDirectoryIndexPayload(entry: {
-  name: string;
-  roll: string;
-  memberId: string;
-  className: ClassOption;
-  photoDataUrl: string;
-  gmail: string;
-  approved: boolean;
-}) {
-  const safePhoto =
-    entry.photoDataUrl && entry.photoDataUrl.length <= 150000
-      ? entry.photoDataUrl
-      : '';
-  return {
-    name: entry.name.trim().slice(0, 100),
-    roll: entry.roll.trim().slice(0, 30),
-    memberId: entry.memberId.trim().slice(0, 40),
-    className: entry.className,
-    photoDataUrl: safePhoto,
-    approved: Boolean(entry.approved),
-    isClaimed: entry.gmail.trim().length > 0,
-    isPublicIndex: true,
-    updatedAt: serverTimestamp(),
-  };
-}
-
 export async function addDirectoryEntryToFirestore(
   entry: Omit<DirectoryEntry, 'createdAt' | 'createdBy' | 'approved'>,
-  uid: string
+  actorId = 'admin'
 ): Promise<void> {
   const path = `directoryEntries/${entry.id}`;
   const cleanName = entry.name.trim().slice(0, 100);
   if (!cleanName) {
     throw new Error('নাম আবশ্যক।');
   }
-  const safePhoto =
+  const rawPhoto =
     entry.photoDataUrl && entry.photoDataUrl.length <= 150000
       ? entry.photoDataUrl
       : '';
+  const safePhoto = rawPhoto
+    ? (await uploadImageWithFallback(rawPhoto, 'ksa-avatars')).slice(0, 150000)
+    : '';
+  const cleanMobile = entry.mobile.trim().slice(0, 30);
+  const mobileNormalized = normalizePhoneToE164(cleanMobile).slice(0, 30);
   try {
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'directoryEntries', entry.id), {
+    await setDoc(doc(db, 'directoryEntries', entry.id), {
       name: cleanName,
       roll: entry.roll.trim().slice(0, 30),
       memberId: entry.memberId.trim().slice(0, 40),
       className: entry.className,
       fatherName: entry.fatherName.trim().slice(0, 100),
       motherName: entry.motherName.trim().slice(0, 100),
-      mobile: entry.mobile.trim().slice(0, 30),
+      mobile: cleanMobile,
+      mobileNormalized,
       gmail: entry.gmail.trim().slice(0, 120),
       photoDataUrl: safePhoto,
       approved: false,
-      createdBy: uid,
+      status: 'pending',
+      createdBy: actorId,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    batch.set(
-      doc(db, 'studentDirectoryIndex', entry.id),
-      buildDirectoryIndexPayload({
-        name: cleanName,
-        roll: entry.roll,
-        memberId: entry.memberId,
-        className: entry.className,
-        photoDataUrl: safePhoto,
-        gmail: entry.gmail,
-        approved: false,
-      })
-    );
-    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -332,10 +367,17 @@ export async function updateDirectoryEntryInFirestore(
   if (!cleanName) {
     throw new Error('নাম আবশ্যক।');
   }
-  const safePhoto =
+  const rawPhoto =
     entry.photoDataUrl && entry.photoDataUrl.length <= 150000
       ? entry.photoDataUrl
       : '';
+  const safePhoto = rawPhoto
+    ? (await uploadImageWithFallback(rawPhoto, 'ksa-avatars')).slice(0, 150000)
+    : '';
+  const cleanMobile = entry.mobile.trim().slice(0, 30);
+  const mobileNormalized = normalizePhoneToE164(cleanMobile).slice(0, 30);
+  const nextStatus: DirectoryStatus =
+    entry.status ?? (entry.approved ? 'approved' : 'pending');
   try {
     const batch = writeBatch(db);
     batch.update(doc(db, 'directoryEntries', entry.id), {
@@ -345,30 +387,20 @@ export async function updateDirectoryEntryInFirestore(
       className: entry.className,
       fatherName: entry.fatherName.trim().slice(0, 100),
       motherName: entry.motherName.trim().slice(0, 100),
-      mobile: entry.mobile.trim().slice(0, 30),
+      mobile: cleanMobile,
+      mobileNormalized,
       gmail: entry.gmail.trim().slice(0, 120),
       photoDataUrl: safePhoto,
+      status: nextStatus,
       updatedAt: serverTimestamp(),
     });
-    batch.set(
-      doc(db, 'studentDirectoryIndex', entry.id),
-      buildDirectoryIndexPayload({
-        name: cleanName,
-        roll: entry.roll,
-        memberId: entry.memberId,
-        className: entry.className,
-        photoDataUrl: safePhoto,
-        gmail: entry.gmail,
-        approved: entry.approved,
-      })
-    );
     if (entry.approved) {
       batch.update(doc(db, 'contacts', entry.id), {
         name: cleanName,
         roll: entry.roll.trim().slice(0, 30),
         memberId: entry.memberId.trim().slice(0, 40),
         className: entry.className,
-        mobile: entry.mobile.trim().slice(0, 30),
+        mobile: cleanMobile,
         gmail: entry.gmail.trim().slice(0, 120),
         photoDataUrl: safePhoto,
         updatedAt: serverTimestamp(),
@@ -392,8 +424,12 @@ export async function approveDirectoryEntriesInFirestore(
         entry.photoDataUrl && entry.photoDataUrl.length <= 150000
           ? entry.photoDataUrl
           : '';
+      const cleanMobile = entry.mobile.trim().slice(0, 30);
+      const mobileNormalized = normalizePhoneToE164(cleanMobile).slice(0, 30);
       batch.update(doc(db, 'directoryEntries', entry.id), {
         approved: true,
+        status: 'approved',
+        mobileNormalized,
         updatedAt: serverTimestamp(),
       });
       batch.set(doc(db, 'contacts', entry.id), {
@@ -401,25 +437,13 @@ export async function approveDirectoryEntriesInFirestore(
         roll: entry.roll.trim().slice(0, 30),
         memberId: entry.memberId.trim().slice(0, 40),
         className: entry.className,
-        mobile: entry.mobile.trim().slice(0, 30),
+        mobile: cleanMobile,
         gmail: entry.gmail.trim().slice(0, 120),
         photoDataUrl: safePhoto,
         isPublic: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      batch.set(
-        doc(db, 'studentDirectoryIndex', entry.id),
-        buildDirectoryIndexPayload({
-          name: entry.name,
-          roll: entry.roll,
-          memberId: entry.memberId,
-          className: entry.className,
-          photoDataUrl: safePhoto,
-          gmail: entry.gmail,
-          approved: true,
-        })
-      );
     }
     await batch.commit();
   } catch (error) {
@@ -428,8 +452,7 @@ export async function approveDirectoryEntriesInFirestore(
 }
 
 export async function cancelDirectoryEntriesInFirestore(
-  ids: string[],
-  accessIds: string[] = []
+  ids: string[]
 ): Promise<void> {
   const path = 'directoryEntries';
   if (ids.length === 0) return;
@@ -439,79 +462,11 @@ export async function cancelDirectoryEntriesInFirestore(
       batch.delete(doc(db, 'directoryEntries', id));
       batch.delete(doc(db, 'contacts', id));
       batch.delete(doc(db, 'marksheets', id));
-      batch.delete(doc(db, 'studentDirectoryIndex', id));
-    }
-    for (const accessId of accessIds) {
-      batch.delete(doc(db, 'userAccess', accessId));
     }
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
-}
-
-export async function syncMissingDirectoryIndexDocs(
-  entries: DirectoryEntry[],
-  existingIndexIds: Set<string>
-): Promise<void> {
-  const missing = entries.filter((entry) => !existingIndexIds.has(entry.id));
-  if (missing.length === 0) return;
-  const path = 'studentDirectoryIndex';
-  try {
-    const batch = writeBatch(db);
-    for (const entry of missing.slice(0, 150)) {
-      batch.set(
-        doc(db, 'studentDirectoryIndex', entry.id),
-        buildDirectoryIndexPayload(entry)
-      );
-    }
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
-export function subscribeStudentDirectoryIndex(
-  onData: (items: StudentDirectoryIndexItem[]) => void,
-  onError: (err: Error) => void
-): () => void {
-  const path = 'studentDirectoryIndex';
-  const q = query(
-    collection(db, path),
-    where('isPublicIndex', '==', true),
-    limit(200)
-  );
-
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items: StudentDirectoryIndexItem[] = [];
-      for (const d of snapshot.docs) {
-        const data = d.data();
-        if (!isValidClassName(data.className)) continue;
-        items.push({
-          id: d.id,
-          name: typeof data.name === 'string' ? data.name : '',
-          roll: typeof data.roll === 'string' ? data.roll : '',
-          memberId: typeof data.memberId === 'string' ? data.memberId : '',
-          className: data.className,
-          photoDataUrl:
-            typeof data.photoDataUrl === 'string' ? data.photoDataUrl : '',
-          approved: Boolean(data.approved),
-          isClaimed: Boolean(data.isClaimed),
-          updatedAt: toMillis(data.updatedAt),
-        });
-      }
-      onData(items);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
-    }
-  );
 }
 
 function sanitizeSubjectMarks(raw: unknown): SubjectMarks {
@@ -577,9 +532,9 @@ export async function saveMarksheetToFirestore(params: {
   studentId: string;
   className: StudentClassOption;
   marks: SubjectMarks;
-  uid: string;
+  actorId?: string;
 }): Promise<void> {
-  const { studentId, className, marks, uid } = params;
+  const { studentId, className, marks, actorId = 'admin' } = params;
   const path = `marksheets/${studentId}`;
   const cleanMarks = sanitizeSubjectMarks(marks);
   const { total, hasMarks } = calculateMarksSummary(cleanMarks);
@@ -593,7 +548,7 @@ export async function saveMarksheetToFirestore(params: {
         marks: cleanMarks,
         total,
         hasMarks,
-        updatedBy: uid,
+        updatedBy: actorId,
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -603,7 +558,7 @@ export async function saveMarksheetToFirestore(params: {
         marks: cleanMarks,
         total,
         hasMarks,
-        updatedBy: uid,
+        updatedBy: actorId,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -613,7 +568,10 @@ export async function saveMarksheetToFirestore(params: {
   }
 }
 
-export function buildConversationId(contactId: string, participantUid: string): string {
+export function buildConversationId(
+  contactId: string,
+  participantUid: string
+): string {
   return `${contactId}__${participantUid}`;
 }
 
@@ -649,7 +607,7 @@ export async function ensureConversationForContact(
 
 export function subscribeContactConversations(
   contactId: string,
-  uid: string,
+  participantUid: string,
   isAdmin: boolean,
   onData: (conversations: Conversation[]) => void,
   onError: (err: Error) => void
@@ -663,7 +621,7 @@ export function subscribeContactConversations(
       )
     : query(
         collection(db, path),
-        where('participantUid', '==', uid),
+        where('participantUid', '==', participantUid),
         limit(50)
       );
 
@@ -785,6 +743,13 @@ export async function sendChatMessageToFirestore(params: {
     throw new Error('মিডিয়া ফাইল পাওয়া যায়নি।');
   }
 
+  const resolvedMediaDataUrl =
+    type === 'image'
+      ? await uploadImageWithFallback(mediaDataUrl, 'ksa-chat')
+      : type === 'voice'
+        ? await uploadAudioWithFallback(mediaDataUrl, 'ksa-chat')
+        : mediaDataUrl;
+
   const preview =
     type === 'image'
       ? 'ছবি পাঠানো হয়েছে'
@@ -800,7 +765,7 @@ export async function sendChatMessageToFirestore(params: {
       senderRole,
       type,
       text: cleanText,
-      mediaDataUrl,
+      mediaDataUrl: resolvedMediaDataUrl,
       durationSec: cleanDuration,
       createdAt: serverTimestamp(),
     });
@@ -814,115 +779,265 @@ export async function sendChatMessageToFirestore(params: {
   }
 }
 
-const VALID_SUBJECT_KEYS = new Set<string>(
-  MARKSHEET_SUBJECTS.map((s) => s.key)
-);
-
-function sanitizeAccessButtons(raw: unknown): UserAccessButtons {
-  const base = createEmptyAccessButtons();
-  if (!raw || typeof raw !== 'object') return base;
-  const rec = raw as Record<string, unknown>;
-  for (const opt of ACCESS_BUTTON_OPTIONS) {
-    base[opt.key] = Boolean(rec[opt.key]);
-  }
-  return base;
-}
-
-function sanitizeMarksheetPermissions(raw: unknown): MarksheetPermissions {
-  const result: MarksheetPermissions = {};
-  if (!raw || typeof raw !== 'object') return result;
-  const rec = raw as Record<string, unknown>;
-  for (const cls of STUDENT_CLASS_OPTIONS) {
-    const list = rec[cls];
-    if (Array.isArray(list)) {
-      const cleanList = Array.from(
-        new Set(
-          list.filter(
-            (item): item is SubjectKey =>
-              typeof item === 'string' && VALID_SUBJECT_KEYS.has(item)
-          )
-        )
-      );
-      if (cleanList.length > 0) {
-        result[cls] = cleanList;
-      }
-    }
-  }
-  return result;
-}
-
-function parseUserAccessDoc(
-  id: string,
-  data: Record<string, unknown>
-): UserAccess | null {
-  if (!isValidClassName(data.className)) return null;
+function sanitizeQuizOptionInput(opt: QuizOptionItem): QuizOptionItem {
   return {
-    accessId: id,
-    studentId: typeof data.studentId === 'string' ? data.studentId : '',
-    email: typeof data.email === 'string' ? data.email : '',
-    studentName: typeof data.studentName === 'string' ? data.studentName : '',
-    memberId: typeof data.memberId === 'string' ? data.memberId : '',
-    roll: typeof data.roll === 'string' ? data.roll : '',
-    className: data.className,
-    photoDataUrl:
-      typeof data.photoDataUrl === 'string' ? data.photoDataUrl : '',
-    buttons: sanitizeAccessButtons(data.buttons),
-    marksheetPermissions: sanitizeMarksheetPermissions(data.marksheetPermissions),
-    updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : '',
-    createdAt: toMillis(data.createdAt),
-    updatedAt: toMillis(data.updatedAt),
+    text: opt.text.trim().slice(0, 200),
+    readAloud: Boolean(opt.readAloud),
+    pronunciation: opt.pronunciation.trim().slice(0, 200),
+    imageDataUrl: opt.imageDataUrl.trim().slice(0, 110000),
+    audioDataUrl: opt.audioDataUrl.trim().slice(0, 85000),
   };
 }
 
-export function subscribeAllUserAccess(
-  onData: (items: UserAccess[]) => void,
-  onError: (err: Error) => void
-): () => void {
-  const path = 'userAccess';
-  const q = query(collection(db, path), limit(200));
+function buildQuizDocFields(params: QuizQuestionInput) {
+  const questionType = params.questionType === 'text' ? 'text' : 'mcq';
+  const expectedAnswer = params.expectedAnswer.trim().slice(0, 200);
+  const rawTiles = sanitizeAnswerTilesList(params.answerTiles ?? []);
+  const answerTiles =
+    questionType === 'text'
+      ? rawTiles.length > 0
+        ? rawTiles
+        : extractAnswerTilesFromAnswer(expectedAnswer)
+      : [];
+  const question = params.question.trim().slice(0, 500);
+  const questionPronunciation = params.questionPronunciation.trim().slice(0, 300);
+  const questionImage = params.questionImage.trim().slice(0, 160000);
+  const questionAudio = params.questionAudio.trim().slice(0, 110000);
+  const questionReadAloud =
+    Boolean(params.questionReadAloud) || questionAudio.length >= 20;
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const list: UserAccess[] = [];
-      for (const d of snapshot.docs) {
-        const parsed = parseUserAccessDoc(d.id, d.data());
-        if (parsed) list.push(parsed);
-      }
-      onData(list);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+  if (!question && questionImage.length < 20) {
+    throw new Error('প্রশ্ন লিখুন অথবা প্রশ্নের জন্য একটি ছবি যোগ করুন।');
+  }
+
+  const opts = (
+    questionType === 'text'
+      ? [
+          {
+            text: '',
+            readAloud: false,
+            pronunciation: '',
+            imageDataUrl: '',
+            audioDataUrl: '',
+          },
+          {
+            text: '',
+            readAloud: false,
+            pronunciation: '',
+            imageDataUrl: '',
+            audioDataUrl: '',
+          },
+          {
+            text: '',
+            readAloud: false,
+            pronunciation: '',
+            imageDataUrl: '',
+            audioDataUrl: '',
+          },
+          {
+            text: '',
+            readAloud: false,
+            pronunciation: '',
+            imageDataUrl: '',
+            audioDataUrl: '',
+          },
+        ]
+      : params.options.map(sanitizeQuizOptionInput)
+  ) as [QuizOptionItem, QuizOptionItem, QuizOptionItem, QuizOptionItem];
+
+  if (questionType === 'text') {
+    if (!expectedAnswer) {
+      throw new Error('সঠিক উত্তর লিখুন।');
+    }
+  } else {
+    for (let i = 0; i < 4; i++) {
+      if (!opts[i].text && opts[i].imageDataUrl.length < 20) {
+        throw new Error('প্রতিটি অপশনে লেখা অথবা ছবি থাকা আবশ্যক।');
       }
     }
-  );
+  }
+
+  const totalMediaChars =
+    questionImage.length +
+    questionAudio.length +
+    opts.reduce(
+      (sum, o) => sum + o.imageDataUrl.length + o.audioDataUrl.length,
+      0
+    );
+
+  if (totalMediaChars > 880000) {
+    throw new Error(
+      'সব ছবি ও অডিও মিলিয়ে আকার অনেক বেশি হয়েছে। অনুগ্রহ করে ছোট ছবি/অডিও ব্যবহার করুন।'
+    );
+  }
+
+  return {
+    questionType,
+    expectedAnswer,
+    answerTiles,
+    question,
+    questionReadAloud,
+    questionPronunciation,
+    questionImage,
+    questionAudio,
+    optionA: opts[0].text,
+    optionAReadAloud: opts[0].readAloud || opts[0].audioDataUrl.length >= 20,
+    optionAPronunciation: opts[0].pronunciation,
+    optionAImage: opts[0].imageDataUrl,
+    optionAAudio: opts[0].audioDataUrl,
+    optionB: opts[1].text,
+    optionBReadAloud: opts[1].readAloud || opts[1].audioDataUrl.length >= 20,
+    optionBPronunciation: opts[1].pronunciation,
+    optionBImage: opts[1].imageDataUrl,
+    optionBAudio: opts[1].audioDataUrl,
+    optionC: opts[2].text,
+    optionCReadAloud: opts[2].readAloud || opts[2].audioDataUrl.length >= 20,
+    optionCPronunciation: opts[2].pronunciation,
+    optionCImage: opts[2].imageDataUrl,
+    optionCAudio: opts[2].audioDataUrl,
+    optionD: opts[3].text,
+    optionDReadAloud: opts[3].readAloud || opts[3].audioDataUrl.length >= 20,
+    optionDPronunciation: opts[3].pronunciation,
+    optionDImage: opts[3].imageDataUrl,
+    optionDAudio: opts[3].audioDataUrl,
+    correctIndex: questionType === 'text' ? 0 : params.correctIndex,
+  };
 }
 
-export function subscribeOwnUserAccess(
-  email: string,
-  onData: (access: UserAccess | null) => void,
+function readQuizOptionField(
+  data: Record<string, unknown>,
+  prefix: 'optionA' | 'optionB' | 'optionC' | 'optionD'
+): QuizOptionItem {
+  const textRaw = data[prefix];
+  const readAloudRaw = data[`${prefix}ReadAloud`];
+  const pronRaw = data[`${prefix}Pronunciation`];
+  const imageRaw = data[`${prefix}Image`];
+  const audioRaw = data[`${prefix}Audio`];
+
+  return {
+    text: typeof textRaw === 'string' ? textRaw.trim() : '',
+    readAloud: typeof readAloudRaw === 'boolean' ? readAloudRaw : false,
+    pronunciation: typeof pronRaw === 'string' ? pronRaw.trim() : '',
+    imageDataUrl: typeof imageRaw === 'string' ? imageRaw : '',
+    audioDataUrl: typeof audioRaw === 'string' ? audioRaw : '',
+  };
+}
+
+function mapQuizQuestionDocs(
+  docs: Array<{ id: string; data: () => Record<string, unknown> }>
+): QuizQuestionItem[] {
+  const items: QuizQuestionItem[] = [];
+  for (const d of docs) {
+    const data = d.data() as Record<string, unknown>;
+    const questionType = data.questionType === 'text' ? 'text' : 'mcq';
+    const expectedAnswer =
+      typeof data.expectedAnswer === 'string'
+        ? data.expectedAnswer.trim()
+        : '';
+    const rawAnswerTiles = Array.isArray(data.answerTiles)
+      ? data.answerTiles.filter((t): t is string => typeof t === 'string')
+      : [];
+    const answerTiles =
+      questionType === 'text'
+        ? rawAnswerTiles.length > 0
+          ? sanitizeAnswerTilesList(rawAnswerTiles)
+          : extractAnswerTilesFromAnswer(expectedAnswer)
+        : [];
+    const question =
+      typeof data.question === 'string' ? data.question.trim() : '';
+    const questionReadAloud =
+      typeof data.questionReadAloud === 'boolean'
+        ? data.questionReadAloud
+        : false;
+    const questionPronunciation =
+      typeof data.questionPronunciation === 'string'
+        ? data.questionPronunciation.trim()
+        : '';
+    const questionImage =
+      typeof data.questionImage === 'string' ? data.questionImage : '';
+    const questionAudio =
+      typeof data.questionAudio === 'string' ? data.questionAudio : '';
+
+    const optA = readQuizOptionField(data, 'optionA');
+    const optB = readQuizOptionField(data, 'optionB');
+    const optC = readQuizOptionField(data, 'optionC');
+    const optD = readQuizOptionField(data, 'optionD');
+
+    const rawCorrect = data.correctIndex;
+    const correctIndex: QuizOptionIndex =
+      rawCorrect === 0 ||
+      rawCorrect === 1 ||
+      rawCorrect === 2 ||
+      rawCorrect === 3
+        ? rawCorrect
+        : 0;
+
+    if (!question && questionImage.length < 20) {
+      continue;
+    }
+    const opts: [
+      QuizOptionItem,
+      QuizOptionItem,
+      QuizOptionItem,
+      QuizOptionItem,
+    ] = [optA, optB, optC, optD];
+
+    if (questionType === 'text') {
+      if (!expectedAnswer) continue;
+    } else {
+      if (opts.some((o) => !o.text && o.imageDataUrl.length < 20)) {
+        continue;
+      }
+    }
+
+    items.push({
+      id: d.id,
+      questionType,
+      expectedAnswer,
+      answerTiles,
+      question,
+      questionReadAloud,
+      questionPronunciation,
+      questionImage,
+      questionAudio,
+      options: opts,
+      correctIndex,
+      createdAt: toMillis(data.createdAt),
+    });
+  }
+  return items;
+}
+
+export async function fetchQuizQuestions(): Promise<QuizQuestionItem[]> {
+  const path = 'quizQuestions';
+  try {
+    const q = query(
+      collection(db, path),
+      orderBy('createdAt', 'asc'),
+      limit(100)
+    );
+    const snapshot = await getDocs(q);
+    return mapQuizQuestionDocs(snapshot.docs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export function subscribeQuizQuestions(
+  onData: (questions: QuizQuestionItem[]) => void,
   onError: (err: Error) => void
 ): () => void {
-  const normalizedEmail = email.trim().toLowerCase();
-  const path = 'userAccess';
+  const path = 'quizQuestions';
   const q = query(
     collection(db, path),
-    where('email', '==', normalizedEmail),
-    limit(5)
+    orderBy('createdAt', 'asc'),
+    limit(100)
   );
 
   return onSnapshot(
     q,
     (snapshot) => {
-      if (snapshot.docs.length === 0) {
-        onData(null);
-        return;
-      }
-      const d = snapshot.docs[0];
-      onData(parseUserAccessDoc(d.id, d.data()));
+      onData(mapQuizQuestionDocs(snapshot.docs));
     },
     (error) => {
       try {
@@ -934,117 +1049,154 @@ export function subscribeOwnUserAccess(
   );
 }
 
-export async function saveUserAccessToFirestore(params: {
-  entry: DirectoryEntry;
-  buttons: UserAccessButtons;
-  marksheetPermissions: MarksheetPermissions;
-  uid: string;
-}): Promise<void> {
-  const { entry, buttons, marksheetPermissions, uid } = params;
-  const normalizedEmail = entry.gmail.trim().toLowerCase();
-  if (!normalizedEmail || normalizedEmail.length < 3 || normalizedEmail.length > 120) {
-    throw new Error('এক্সেস দিতে শিক্ষার্থীর সঠিক জিমেইল থাকতে হবে।');
+async function uploadQuizMedia(
+  params: QuizQuestionInput
+): Promise<QuizQuestionInput> {
+  const questionType = params.questionType === 'text' ? 'text' : 'mcq';
+  const trimmedQuestion = params.question.trim();
+  const trimmedQuestionImage = params.questionImage.trim();
+
+  if (!trimmedQuestion && trimmedQuestionImage.length < 20) {
+    throw new Error('প্রশ্ন লিখুন অথবা প্রশ্নের জন্য একটি ছবি যোগ করুন।');
+  }
+  if (questionType === 'text') {
+    if (!params.expectedAnswer.trim()) {
+      throw new Error('সঠিক উত্তর লিখুন।');
+    }
+  } else {
+    for (let i = 0; i < 4; i++) {
+      const opt = params.options[i];
+      if (!opt.text.trim() && opt.imageDataUrl.trim().length < 20) {
+        throw new Error('প্রতিটি অপশনে লেখা অথবা ছবি থাকা আবশ্যক।');
+      }
+    }
   }
 
-  const accessId = emailToAccessId(normalizedEmail);
-  const path = `userAccess/${accessId}`;
-  const cleanButtons = sanitizeAccessButtons(buttons);
-  const cleanPerms = cleanButtons.marksheet
-    ? sanitizeMarksheetPermissions(marksheetPermissions)
-    : {};
+  const [questionImage, questionAudio, options] = await Promise.all([
+    uploadImageWithFallback(params.questionImage, 'ksa-quiz'),
+    uploadAudioWithFallback(params.questionAudio, 'ksa-quiz'),
+    questionType === 'text'
+      ? Promise.resolve(params.options)
+      : (Promise.all(
+          params.options.map(async (opt) => {
+            const [imageDataUrl, audioDataUrl] = await Promise.all([
+              uploadImageWithFallback(opt.imageDataUrl, 'ksa-quiz'),
+              uploadAudioWithFallback(opt.audioDataUrl, 'ksa-quiz'),
+            ]);
+            return { ...opt, imageDataUrl, audioDataUrl };
+          })
+        ) as Promise<
+          [QuizOptionItem, QuizOptionItem, QuizOptionItem, QuizOptionItem]
+        >),
+  ]);
 
-  const hasAnyButton = Object.values(cleanButtons).some(Boolean);
-  const safePhoto =
-    entry.photoDataUrl && entry.photoDataUrl.length <= 150000
-      ? entry.photoDataUrl
-      : '';
+  return {
+    ...params,
+    questionImage,
+    questionAudio,
+    options,
+  };
+}
+
+export async function addQuizQuestionToFirestore(
+  params: QuizQuestionInput
+): Promise<void> {
+  const prepared = await uploadQuizMedia(params);
+  const fields = buildQuizQuestionFieldsSafe(prepared);
+  const questionId = `q_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const path = `quizQuestions/${questionId}`;
 
   try {
-    const ref = doc(db, 'userAccess', accessId);
-    const snap = await getDoc(ref);
-
-    if (!hasAnyButton) {
-      if (snap.exists()) {
-        await deleteDoc(ref);
-      }
-      return;
-    }
-
-    if (snap.exists()) {
-      await updateDoc(ref, {
-        studentId: entry.id,
-        email: normalizedEmail,
-        studentName: entry.name.trim().slice(0, 100),
-        memberId: entry.memberId.trim().slice(0, 40),
-        roll: entry.roll.trim().slice(0, 30),
-        className: entry.className,
-        photoDataUrl: safePhoto,
-        buttons: cleanButtons,
-        marksheetPermissions: cleanPerms,
-        updatedBy: uid,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(ref, {
-        accessId,
-        studentId: entry.id,
-        email: normalizedEmail,
-        studentName: entry.name.trim().slice(0, 100),
-        memberId: entry.memberId.trim().slice(0, 40),
-        roll: entry.roll.trim().slice(0, 30),
-        className: entry.className,
-        photoDataUrl: safePhoto,
-        buttons: cleanButtons,
-        marksheetPermissions: cleanPerms,
-        updatedBy: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
+    await setDoc(doc(db, 'quizQuestions', questionId), {
+      ...fields,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
 
-export async function deleteUserAccessFromFirestore(
-  accessId: string
+function buildQuizQuestionFieldsSafe(params: QuizQuestionInput) {
+  return buildQuizDocFields(params);
+}
+
+export async function updateQuizQuestionInFirestore(
+  params: QuizQuestionInput & { id: string }
 ): Promise<void> {
-  const path = `userAccess/${accessId}`;
+  const prepared = await uploadQuizMedia(params);
+  const fields = buildQuizQuestionFieldsSafe(prepared);
+  const path = `quizQuestions/${params.id}`;
+
   try {
-    await deleteDoc(doc(db, 'userAccess', accessId));
+    await updateDoc(doc(db, 'quizQuestions', params.id), {
+      ...fields,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteQuizQuestionFromFirestore(
+  id: string
+): Promise<void> {
+  const path = `quizQuestions/${id}`;
+  try {
+    await deleteDoc(doc(db, 'quizQuestions', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
-export function subscribeStudentProfile(
-  uid: string,
-  onData: (profile: StudentProfile | null) => void,
+export function subscribeUserProfiles(
+  onData: (profiles: UserProfile[]) => void,
   onError: (err: Error) => void
 ): () => void {
-  const path = `studentProfiles/${uid}`;
+  const path = 'userProfiles';
+  const q = query(collection(db, path), limit(10));
+
   return onSnapshot(
-    doc(db, 'studentProfiles', uid),
-    (snap) => {
-      if (!snap.exists()) {
-        onData(null);
-        return;
+    q,
+    (snapshot) => {
+      const defaults = createDefaultUserProfiles();
+      const byId = new Map<UserProfileSlotId, UserProfile>();
+      for (const item of defaults) {
+        byId.set(item.id, item);
       }
-      const data = snap.data();
-      onData({
-        uid: typeof data.uid === 'string' ? data.uid : uid,
-        studentId: typeof data.studentId === 'string' ? data.studentId : '',
-        email: typeof data.email === 'string' ? data.email : '',
-        otpVerified: Boolean(data.otpVerified),
-        submittedOtp:
-          typeof data.submittedOtp === 'string' ? data.submittedOtp : '',
-        createdAt: toMillis(data.createdAt),
-        updatedAt: toMillis(data.updatedAt),
-      });
+
+      for (const d of snapshot.docs) {
+        const slot = USER_PROFILE_SLOTS.find((s) => s.id === d.id);
+        if (!slot) continue;
+        const data = d.data();
+        const rawClass = data.className;
+        const className: ClassOption | '' =
+          rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
+
+        byId.set(slot.id, {
+          id: slot.id,
+          slotNumber: slot.slotNumber,
+          name: typeof data.name === 'string' ? data.name : '',
+          roll: typeof data.roll === 'string' ? data.roll : '',
+          className,
+          memberId: typeof data.memberId === 'string' ? data.memberId : '',
+          mobile: typeof data.mobile === 'string' ? data.mobile : '',
+          fatherName:
+            typeof data.fatherName === 'string' ? data.fatherName : '',
+          motherName:
+            typeof data.motherName === 'string' ? data.motherName : '',
+          photoDataUrl:
+            typeof data.photoDataUrl === 'string' ? data.photoDataUrl : '',
+          createdAt: toMillis(data.createdAt),
+          updatedAt: toMillis(data.updatedAt),
+        });
+      }
+
+      onData(USER_PROFILE_SLOTS.map((s) => byId.get(s.id)!));
     },
     (error) => {
       try {
-        handleFirestoreError(error, OperationType.GET, path);
+        handleFirestoreError(error, OperationType.LIST, path);
       } catch (wrapped) {
         onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
       }
@@ -1052,284 +1204,902 @@ export function subscribeStudentProfile(
   );
 }
 
-export async function getOwnDirectoryEntry(
-  entryId: string
-): Promise<DirectoryEntry | null> {
-  const path = `directoryEntries/${entryId}`;
-  try {
-    const snap = await getDoc(doc(db, 'directoryEntries', entryId));
-    if (!snap.exists()) return null;
-    const data = snap.data();
-    if (!isValidClassName(data.className)) return null;
-    return {
-      id: snap.id,
-      name: typeof data.name === 'string' ? data.name : '',
-      roll: typeof data.roll === 'string' ? data.roll : '',
-      memberId: typeof data.memberId === 'string' ? data.memberId : '',
-      className: data.className,
-      fatherName: typeof data.fatherName === 'string' ? data.fatherName : '',
-      motherName: typeof data.motherName === 'string' ? data.motherName : '',
-      mobile: typeof data.mobile === 'string' ? data.mobile : '',
-      gmail: typeof data.gmail === 'string' ? data.gmail : '',
-      photoDataUrl:
-        typeof data.photoDataUrl === 'string' ? data.photoDataUrl : '',
-      approved: Boolean(data.approved),
-      createdBy: typeof data.createdBy === 'string' ? data.createdBy : '',
-      createdAt: toMillis(data.createdAt),
-    };
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.toLowerCase().includes('permission')
-    ) {
-      return null;
-    }
-    handleFirestoreError(error, OperationType.GET, path);
-  }
-}
-
-export async function createStudentProfileFromPhone(
-  uid: string,
-  email: string,
-  phone: string
-): Promise<void> {
-  const normalizedPhone = phone.replace(/[\s()-]/g, '');
-  const directoryId = normalizedPhone.replace(/\D/g, '');
-  const directoryRef = doc(db, 'directoryEntries', directoryId);
-  const profileRef = doc(db, 'studentProfiles', uid);
-  try {
-    const directorySnap = await getDoc(directoryRef);
-    if (!directorySnap.exists() || !directorySnap.data().approved) {
-      throw new Error('এই নম্বরটি অ্যাডমিনের পূরণকৃত তালিকায় পাওয়া যায়নি।');
-    }
-    const profileSnap = await getDoc(profileRef);
-    if (profileSnap.exists()) {
-      await updateDoc(profileRef, {
-        studentId: directoryId,
-        otpVerified: true,
-        submittedOtp: '',
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(profileRef, {
-      uid,
-      studentId: directoryId,
-      email: email.trim().toLowerCase(),
-      otpVerified: true,
-      submittedOtp: '',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-      });
-    }
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('অ্যাডমিন')) throw error;
-    handleFirestoreError(error, OperationType.WRITE, `studentProfiles/${uid}`);
-  }
-}
-
-export async function claimStudentDirectoryEntry(params: {
-  entryId: string;
-  uid: string;
-  email: string;
-}): Promise<DirectoryEntry> {
-  const { entryId, uid, email } = params;
-  const normalizedEmail = email.trim().toLowerCase();
-  if (!normalizedEmail || normalizedEmail.length < 3) {
-    throw new Error('সঠিক জিমেইল পাওয়া যায়নি।');
+export async function saveUserProfileToFirestore(params: {
+  id: UserProfileSlotId;
+  name: string;
+  roll: string;
+  className: ClassOption | '';
+  memberId: string;
+  mobile: string;
+  fatherName: string;
+  motherName: string;
+  photoDataUrl: string;
+}): Promise<void> {
+  const slot = USER_PROFILE_SLOTS.find((s) => s.id === params.id);
+  if (!slot) {
+    throw new Error('সঠিক ব্যবহারকারী নির্বাচন করুন।');
   }
 
-  const dirPath = `directoryEntries/${entryId}`;
-  const dirRef = doc(db, 'directoryEntries', entryId);
+  const path = `userProfiles/${slot.id}`;
+  const cleanClassName: ClassOption | '' =
+    params.className === '' || isValidClassName(params.className)
+      ? params.className
+      : '';
 
-  try {
-    await updateDoc(dirRef, {
-      gmail: normalizedEmail,
-      approved: true,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.toLowerCase().includes('permission')
-    ) {
-      throw new Error(
-        'এই আইডিটি ইতিমধ্যে অন্য একটি জিমেইল দিয়ে নিবন্ধিত হয়েছে।'
-      );
-    }
-    handleFirestoreError(error, OperationType.UPDATE, dirPath);
-  }
+  const rawPhoto = params.photoDataUrl.trim().slice(0, 150000);
+  const uploadedPhoto = rawPhoto
+    ? (await uploadImageWithFallback(rawPhoto, 'ksa-avatars')).slice(0, 150000)
+    : '';
 
-  const dirSnap = await getDoc(dirRef);
-  if (!dirSnap.exists()) {
-    throw new Error('আইডিটি পাওয়া যায়নি।');
-  }
-  const data = dirSnap.data();
-  if (!isValidClassName(data.className)) {
-    throw new Error('আইডির শ্রেণি তথ্য সঠিক নয়।');
-  }
-
-  const entry: DirectoryEntry = {
-    id: dirSnap.id,
-    name: typeof data.name === 'string' ? data.name : '',
-    roll: typeof data.roll === 'string' ? data.roll : '',
-    memberId: typeof data.memberId === 'string' ? data.memberId : '',
-    className: data.className,
-    fatherName: typeof data.fatherName === 'string' ? data.fatherName : '',
-    motherName: typeof data.motherName === 'string' ? data.motherName : '',
-    mobile: typeof data.mobile === 'string' ? data.mobile : '',
-    gmail: typeof data.gmail === 'string' ? data.gmail : normalizedEmail,
-    photoDataUrl:
-      typeof data.photoDataUrl === 'string' ? data.photoDataUrl : '',
-    approved: Boolean(data.approved),
-    createdBy: typeof data.createdBy === 'string' ? data.createdBy : '',
-    createdAt: toMillis(data.createdAt),
+  const mutableFields = {
+    name: params.name.trim().slice(0, 100),
+    roll: params.roll.trim().slice(0, 30),
+    className: cleanClassName,
+    memberId: params.memberId.trim().slice(0, 40),
+    mobile: params.mobile.trim().slice(0, 30),
+    fatherName: params.fatherName.trim().slice(0, 100),
+    motherName: params.motherName.trim().slice(0, 100),
+    photoDataUrl: uploadedPhoto,
   };
 
   try {
-    const contactRef = doc(db, 'contacts', entryId);
-    const indexRef = doc(db, 'studentDirectoryIndex', entryId);
-    const profileRef = doc(db, 'studentProfiles', uid);
-
-    const [contactSnap, indexSnap, profileSnap] = await Promise.all([
-      getDoc(contactRef),
-      getDoc(indexRef),
-      getDoc(profileRef),
-    ]);
-
-    const batch = writeBatch(db);
-    if (contactSnap.exists()) {
-      batch.update(contactRef, {
-        gmail: normalizedEmail,
+    const ref = doc(db, 'userProfiles', slot.id);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        ...mutableFields,
         updatedAt: serverTimestamp(),
       });
     } else {
-      const safePhoto =
-        entry.photoDataUrl && entry.photoDataUrl.length <= 150000
-          ? entry.photoDataUrl
-          : '';
-      batch.set(contactRef, {
-        name: entry.name.slice(0, 100),
-        roll: entry.roll.slice(0, 30),
-        memberId: entry.memberId.slice(0, 40),
-        className: entry.className,
-        mobile: entry.mobile.slice(0, 30),
-        gmail: normalizedEmail,
-        photoDataUrl: safePhoto,
-        isPublic: true,
+      await setDoc(ref, {
+        slotNumber: slot.slotNumber,
+        ...mutableFields,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     }
-
-    if (indexSnap.exists()) {
-      batch.update(indexRef, {
-        approved: true,
-        isClaimed: true,
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    if (profileSnap.exists()) {
-      batch.update(profileRef, {
-        studentId: entryId,
-        otpVerified: false,
-        submittedOtp: '',
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      batch.set(profileRef, {
-        uid,
-        studentId: entryId,
-        email: normalizedEmail,
-        otpVerified: false,
-        submittedOtp: '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    await batch.commit();
-    return entry;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `studentProfiles/${uid}`);
-  }
-}
-
-export async function verifyStudentOtpInFirestore(
-  uid: string,
-  rawOtp: string
-): Promise<void> {
-  const normalizedOtp = normalizeOtpInput(rawOtp);
-  if (!normalizedOtp) {
-    throw new Error('অনুগ্রহ করে ওটিপি কোড লিখুন।');
-  }
-  const path = `studentProfiles/${uid}`;
-  try {
-    await updateDoc(doc(db, 'studentProfiles', uid), {
-      otpVerified: true,
-      submittedOtp: normalizedOtp,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.toLowerCase().includes('permission')
-    ) {
-      throw new Error(
-        'ভুল ওটিপি কোড অথবা এডমিন এখনো ওটিপি সেট করেননি।'
-      );
-    }
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
-}
-
-export function subscribeOtpSettings(
-  onData: (settings: OtpSettings | null) => void,
-  onError: (err: Error) => void
-): () => void {
-  const path = 'otpSettings/current';
-  return onSnapshot(
-    doc(db, 'otpSettings', 'current'),
-    (snap) => {
-      if (!snap.exists()) {
-        onData(null);
-        return;
-      }
-      const data = snap.data();
-      onData({
-        otpCode: typeof data.otpCode === 'string' ? data.otpCode : '',
-        updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : '',
-        updatedAt: toMillis(data.updatedAt),
-      });
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.GET, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
-    }
-  );
-}
-
-export async function saveOtpSettingsToFirestore(
-  rawOtp: string,
-  uid: string
-): Promise<string> {
-  const cleanOtp = normalizeOtpInput(rawOtp);
-  if (!cleanOtp || cleanOtp.length > 20) {
-    throw new Error('অনুগ্রহ করে ১ থেকে ২০ অক্ষরের ওটিপি কোড দিন।');
-  }
-  const path = 'otpSettings/current';
-  try {
-    await setDoc(doc(db, 'otpSettings', 'current'), {
-      otpCode: cleanOtp,
-      updatedBy: uid,
-      updatedAt: serverTimestamp(),
-    });
-    return cleanOtp;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
+
+export function subscribeTodayQuizLeaderboard(
+  dateKey: string,
+  onData: (entries: QuizLeaderboardEntry[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = 'quizLeaderboard';
+  const q = query(
+    collection(db, path),
+    where('dateKey', '==', dateKey),
+    limit(50)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: QuizLeaderboardEntry[] = [];
+      for (const d of snapshot.docs) {
+        const data = d.data();
+        if (data.dateKey !== dateKey) continue;
+        const slot = USER_PROFILE_SLOTS.find((s) => s.id === data.userId);
+        if (!slot) continue;
+
+        const rawClass = data.className;
+        const className: ClassOption | '' =
+          rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
+
+        items.push({
+          id: d.id,
+          dateKey,
+          userId: slot.id,
+          userName:
+            typeof data.userName === 'string' && data.userName.trim()
+              ? data.userName.trim()
+              : slot.defaultLabel,
+          userRoll: typeof data.userRoll === 'string' ? data.userRoll : '',
+          className,
+          score: typeof data.score === 'number' ? data.score : 0,
+          totalTimeMs:
+            typeof data.totalTimeMs === 'number' ? data.totalTimeMs : 0,
+          correctCount:
+            typeof data.correctCount === 'number' ? data.correctCount : 0,
+          wrongCount:
+            typeof data.wrongCount === 'number' ? data.wrongCount : 0,
+          createdAt: toMillis(data.createdAt),
+          updatedAt: toMillis(data.updatedAt),
+        });
+      }
+
+      items.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        if (a.totalTimeMs !== b.totalTimeMs) {
+          return a.totalTimeMs - b.totalTimeMs;
+        }
+        return a.updatedAt - b.updatedAt;
+      });
+
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function submitQuizLeaderboardScore(params: {
+  dateKey: string;
+  userId: UserProfileSlotId;
+  userName: string;
+  userRoll: string;
+  className: ClassOption | '';
+  score: number;
+  totalTimeMs: number;
+  correctCount: number;
+  wrongCount: number;
+}): Promise<void> {
+  const slot = USER_PROFILE_SLOTS.find((s) => s.id === params.userId);
+  if (!slot || !/^\d{4}-\d{2}-\d{2}$/.test(params.dateKey)) {
+    return;
+  }
+
+  const entryId = `${params.dateKey}__${slot.id}`;
+  const path = `quizLeaderboard/${entryId}`;
+  const cleanClassName: ClassOption | '' =
+    params.className === '' || isValidClassName(params.className)
+      ? params.className
+      : '';
+  const cleanName = (params.userName.trim() || slot.defaultLabel).slice(0, 100);
+  const cleanRoll = params.userRoll.trim().slice(0, 30);
+  const cleanScore = Math.min(10000, Math.max(-5000, Math.round(params.score)));
+  const cleanTimeMs = Math.min(
+    36000000,
+    Math.max(0, Math.round(params.totalTimeMs))
+  );
+  const cleanCorrect = Math.min(
+    500,
+    Math.max(0, Math.round(params.correctCount))
+  );
+  const cleanWrong = Math.min(500, Math.max(0, Math.round(params.wrongCount)));
+
+  try {
+    const ref = doc(db, 'quizLeaderboard', entryId);
+    const snap = await getDoc(ref);
+
+    if (snap.exists()) {
+      return;
+    }
+
+    await setDoc(ref, {
+      dateKey: params.dateKey,
+      userId: slot.id,
+      userName: cleanName,
+      userRoll: cleanRoll,
+      className: cleanClassName,
+      score: cleanScore,
+      totalTimeMs: cleanTimeMs,
+      correctCount: cleanCorrect,
+      wrongCount: cleanWrong,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function resetQuizLeaderboardEntryFromFirestore(
+  entryId: string
+): Promise<void> {
+  const path = `quizLeaderboard/${entryId}`;
+  try {
+    await deleteDoc(doc(db, 'quizLeaderboard', entryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function resetTodayQuizLeaderboardFromFirestore(
+  dateKey: string
+): Promise<number> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+    return 0;
+  }
+  const path = 'quizLeaderboard';
+  try {
+    const q = query(
+      collection(db, path),
+      where('dateKey', '==', dateKey),
+      limit(50)
+    );
+    const snapshot = await getDocs(q);
+    if (snapshot.empty) {
+      return 0;
+    }
+    const batch = writeBatch(db);
+    for (const d of snapshot.docs) {
+      batch.delete(d.ref);
+    }
+    await batch.commit();
+    return snapshot.size;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+function isValidSlotId(value: unknown): value is UserProfileSlotId {
+  return (
+    typeof value === 'string' &&
+    USER_PROFILE_SLOTS.some((slot) => slot.id === value)
+  );
+}
+
+export function subscribePhotoPosts(
+  onData: (posts: PhotoPost[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = 'photoPosts';
+  const q = query(collection(db, path), limit(15));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: PhotoPost[] = [];
+      for (const d of snapshot.docs) {
+        const data = d.data();
+        if (!isValidSlotId(data.authorId)) continue;
+
+        const rawClass = data.authorClass;
+        const authorClass: ClassOption | '' =
+          rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
+
+        const likedByUserIds: UserProfileSlotId[] = Array.isArray(
+          data.likedByUserIds
+        )
+          ? data.likedByUserIds.filter((id): id is UserProfileSlotId =>
+              isValidSlotId(id)
+            )
+          : [];
+
+        items.push({
+          id: d.id,
+          authorId: data.authorId,
+          authorName:
+            typeof data.authorName === 'string' && data.authorName.trim()
+              ? data.authorName.trim()
+              : 'ব্যবহারকারী',
+          authorRoll: typeof data.authorRoll === 'string' ? data.authorRoll : '',
+          authorClass,
+          caption: typeof data.caption === 'string' ? data.caption : '',
+          imageDataUrl:
+            typeof data.imageDataUrl === 'string' ? data.imageDataUrl : '',
+          likedByUserIds,
+          likesCount:
+            typeof data.likesCount === 'number'
+              ? data.likesCount
+              : likedByUserIds.length,
+          commentsCount:
+            typeof data.commentsCount === 'number' ? data.commentsCount : 0,
+          sharesCount:
+            typeof data.sharesCount === 'number' ? data.sharesCount : 0,
+          createdAt: toMillis(data.createdAt),
+          updatedAt: toMillis(data.updatedAt),
+        });
+      }
+
+      items.sort((a, b) => b.createdAt - a.createdAt);
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function createPhotoPostInFirestore(params: {
+  authorId: UserProfileSlotId;
+  authorName: string;
+  authorRoll: string;
+  authorClass: ClassOption | '';
+  caption: string;
+  imageDataUrl: string;
+}): Promise<string> {
+  const slot = USER_PROFILE_SLOTS.find((s) => s.id === params.authorId);
+  if (!slot) {
+    throw new Error('সঠিক ব্যবহারকারী প্রোফাইল পাওয়া যায়নি।');
+  }
+
+  const postId = `post-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const path = `photoPosts/${postId}`;
+  const cleanName = (params.authorName.trim() || slot.defaultLabel).slice(0, 100);
+  const cleanRoll = params.authorRoll.trim().slice(0, 30);
+  const cleanClass: ClassOption | '' =
+    params.authorClass === '' || isValidClassName(params.authorClass)
+      ? params.authorClass
+      : '';
+  const cleanCaption = params.caption.trim().slice(0, 1000);
+  const rawImage = params.imageDataUrl.trim().slice(0, 750000);
+
+  if (rawImage.length < 20 && cleanCaption.length < 1) {
+    throw new Error('পোস্ট করার জন্য কিছু লিখুন অথবা একটি ছবি নির্বাচন করুন।');
+  }
+
+  const cleanImage = rawImage
+    ? (await uploadImageWithFallback(rawImage, 'ksa-posts')).slice(0, 750000)
+    : '';
+
+  try {
+    await setDoc(doc(db, 'photoPosts', postId), {
+      authorId: slot.id,
+      authorName: cleanName,
+      authorRoll: cleanRoll,
+      authorClass: cleanClass,
+      caption: cleanCaption,
+      imageDataUrl: cleanImage,
+      likedByUserIds: [],
+      likesCount: 0,
+      commentsCount: 0,
+      sharesCount: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return postId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function togglePhotoPostLikeInFirestore(
+  postId: string,
+  userId: UserProfileSlotId
+): Promise<void> {
+  if (!isValidSlotId(userId)) return;
+  const path = `photoPosts/${postId}`;
+  const postRef = doc(db, 'photoPosts', postId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(postRef);
+      if (!snap.exists()) return;
+      const data = snap.data();
+      const currentLikes: UserProfileSlotId[] = Array.isArray(
+        data.likedByUserIds
+      )
+        ? data.likedByUserIds.filter((id): id is UserProfileSlotId =>
+            isValidSlotId(id)
+          )
+        : [];
+
+      const exists = currentLikes.includes(userId);
+      const nextLikes = exists
+        ? currentLikes.filter((id) => id !== userId)
+        : [...currentLikes, userId].slice(0, 5);
+
+      tx.update(postRef, {
+        likedByUserIds: nextLikes,
+        likesCount: nextLikes.length,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function incrementPhotoPostShareInFirestore(
+  postId: string
+): Promise<void> {
+  const path = `photoPosts/${postId}`;
+  try {
+    await updateDoc(doc(db, 'photoPosts', postId), {
+      sharesCount: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deletePhotoPostFromFirestore(postId: string): Promise<void> {
+  const path = `photoPosts/${postId}`;
+  try {
+    const commentsSnap = await getDocs(
+      query(collection(db, 'photoPosts', postId, 'comments'), limit(100))
+    );
+    const batch = writeBatch(db);
+    for (const commentDoc of commentsSnap.docs) {
+      batch.delete(commentDoc.ref);
+    }
+    batch.delete(doc(db, 'photoPosts', postId));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribePhotoPostComments(
+  postId: string,
+  onData: (comments: PhotoComment[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = `photoPosts/${postId}/comments`;
+  const q = query(collection(db, 'photoPosts', postId, 'comments'), limit(100));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: PhotoComment[] = [];
+      for (const d of snapshot.docs) {
+        const data = d.data();
+        if (!isValidSlotId(data.authorId)) continue;
+        const text = typeof data.text === 'string' ? data.text.trim() : '';
+        if (!text) continue;
+
+        const rawClass = data.authorClass;
+        const authorClass: ClassOption | '' =
+          rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
+
+        items.push({
+          id: d.id,
+          postId: typeof data.postId === 'string' ? data.postId : postId,
+          authorId: data.authorId,
+          authorName:
+            typeof data.authorName === 'string' && data.authorName.trim()
+              ? data.authorName.trim()
+              : 'ব্যবহারকারী',
+          authorRoll: typeof data.authorRoll === 'string' ? data.authorRoll : '',
+          authorClass,
+          text,
+          createdAt: toMillis(data.createdAt),
+        });
+      }
+
+      items.sort((a, b) => a.createdAt - b.createdAt);
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function addPhotoCommentToFirestore(params: {
+  postId: string;
+  authorId: UserProfileSlotId;
+  authorName: string;
+  authorRoll: string;
+  authorClass: ClassOption | '';
+  text: string;
+}): Promise<void> {
+  const slot = USER_PROFILE_SLOTS.find((s) => s.id === params.authorId);
+  const cleanText = params.text.trim().slice(0, 500);
+  if (!slot || !cleanText) return;
+
+  const commentId = `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const path = `photoPosts/${params.postId}/comments/${commentId}`;
+  const postRef = doc(db, 'photoPosts', params.postId);
+  const commentRef = doc(db, 'photoPosts', params.postId, 'comments', commentId);
+
+  const cleanName = (params.authorName.trim() || slot.defaultLabel).slice(0, 100);
+  const cleanRoll = params.authorRoll.trim().slice(0, 30);
+  const cleanClass: ClassOption | '' =
+    params.authorClass === '' || isValidClassName(params.authorClass)
+      ? params.authorClass
+      : '';
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const postSnap = await tx.get(postRef);
+      if (!postSnap.exists()) return;
+      const currentCount =
+        typeof postSnap.data().commentsCount === 'number'
+          ? postSnap.data().commentsCount
+          : 0;
+
+      tx.set(commentRef, {
+        postId: params.postId,
+        authorId: slot.id,
+        authorName: cleanName,
+        authorRoll: cleanRoll,
+        authorClass: cleanClass,
+        text: cleanText,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.update(postRef, {
+        commentsCount: Math.max(0, currentCount) + 1,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deletePhotoCommentFromFirestore(
+  postId: string,
+  commentId: string
+): Promise<void> {
+  const path = `photoPosts/${postId}/comments/${commentId}`;
+  const postRef = doc(db, 'photoPosts', postId);
+  const commentRef = doc(db, 'photoPosts', postId, 'comments', commentId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const postSnap = await tx.get(postRef);
+      const commentSnap = await tx.get(commentRef);
+      if (!commentSnap.exists()) return;
+
+      tx.delete(commentRef);
+
+      if (postSnap.exists()) {
+        const currentCount =
+          typeof postSnap.data().commentsCount === 'number'
+            ? postSnap.data().commentsCount
+            : 0;
+        if (currentCount > 0) {
+          tx.update(postRef, {
+            commentsCount: currentCount - 1,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeVideoPosts(
+  onData: (videos: VideoPost[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = 'videoPosts';
+  const q = query(collection(db, path), limit(20));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: VideoPost[] = [];
+      for (const d of snapshot.docs) {
+        const data = d.data();
+        if (!isValidSlotId(data.authorId)) continue;
+        const youtubeVideoId =
+          typeof data.youtubeVideoId === 'string' ? data.youtubeVideoId : '';
+        if (!/^[a-zA-Z0-9_-]{11}$/.test(youtubeVideoId)) continue;
+
+        const rawClass = data.authorClass;
+        const authorClass: ClassOption | '' =
+          rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
+
+        const likedByUserIds: UserProfileSlotId[] = Array.isArray(
+          data.likedByUserIds
+        )
+          ? data.likedByUserIds.filter((id): id is UserProfileSlotId =>
+              isValidSlotId(id)
+            )
+          : [];
+
+        items.push({
+          id: d.id,
+          authorId: data.authorId,
+          authorName:
+            typeof data.authorName === 'string' && data.authorName.trim()
+              ? data.authorName.trim()
+              : 'ব্যবহারকারী',
+          authorRoll: typeof data.authorRoll === 'string' ? data.authorRoll : '',
+          authorClass,
+          title: typeof data.title === 'string' ? data.title : '',
+          youtubeUrl:
+            typeof data.youtubeUrl === 'string'
+              ? data.youtubeUrl
+              : `https://www.youtube.com/watch?v=${youtubeVideoId}`,
+          youtubeVideoId,
+          isShort: data.isShort === true,
+          likedByUserIds,
+          likesCount:
+            typeof data.likesCount === 'number'
+              ? data.likesCount
+              : likedByUserIds.length,
+          commentsCount:
+            typeof data.commentsCount === 'number' ? data.commentsCount : 0,
+          sharesCount:
+            typeof data.sharesCount === 'number' ? data.sharesCount : 0,
+          createdAt: toMillis(data.createdAt),
+          updatedAt: toMillis(data.updatedAt),
+        });
+      }
+
+      items.sort((a, b) => b.createdAt - a.createdAt);
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function createVideoPostInFirestore(params: {
+  authorId: UserProfileSlotId;
+  authorName: string;
+  authorRoll: string;
+  authorClass: ClassOption | '';
+  title: string;
+  youtubeUrl: string;
+}): Promise<string> {
+  const slot = USER_PROFILE_SLOTS.find((s) => s.id === params.authorId);
+  if (!slot) {
+    throw new Error('সঠিক ব্যবহারকারী প্রোফাইল পাওয়া যায়নি।');
+  }
+
+  const parsed = parseYouTubeUrl(params.youtubeUrl);
+  if (!parsed) {
+    throw new Error('সঠিক YouTube ভিডিও লিংক দিন।');
+  }
+
+  const videoId = `vid-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const path = `videoPosts/${videoId}`;
+  const cleanName = (params.authorName.trim() || slot.defaultLabel).slice(0, 100);
+  const cleanRoll = params.authorRoll.trim().slice(0, 30);
+  const cleanClass: ClassOption | '' =
+    params.authorClass === '' || isValidClassName(params.authorClass)
+      ? params.authorClass
+      : '';
+  const cleanTitle = params.title.trim().slice(0, 300);
+
+  try {
+    await setDoc(doc(db, 'videoPosts', videoId), {
+      authorId: slot.id,
+      authorName: cleanName,
+      authorRoll: cleanRoll,
+      authorClass: cleanClass,
+      title: cleanTitle,
+      youtubeUrl: parsed.canonicalUrl.slice(0, 300),
+      youtubeVideoId: parsed.videoId,
+      isShort: parsed.isShort,
+      likedByUserIds: [],
+      likesCount: 0,
+      commentsCount: 0,
+      sharesCount: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return videoId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function toggleVideoPostLikeInFirestore(
+  videoId: string,
+  userId: UserProfileSlotId
+): Promise<void> {
+  if (!isValidSlotId(userId)) return;
+  const path = `videoPosts/${videoId}`;
+  const videoRef = doc(db, 'videoPosts', videoId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(videoRef);
+      if (!snap.exists()) return;
+      const data = snap.data();
+      const currentLikes: UserProfileSlotId[] = Array.isArray(
+        data.likedByUserIds
+      )
+        ? data.likedByUserIds.filter((id): id is UserProfileSlotId =>
+            isValidSlotId(id)
+          )
+        : [];
+
+      const exists = currentLikes.includes(userId);
+      const nextLikes = exists
+        ? currentLikes.filter((id) => id !== userId)
+        : [...currentLikes, userId].slice(0, 5);
+
+      tx.update(videoRef, {
+        likedByUserIds: nextLikes,
+        likesCount: nextLikes.length,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function incrementVideoPostShareInFirestore(
+  videoId: string
+): Promise<void> {
+  const path = `videoPosts/${videoId}`;
+  try {
+    await updateDoc(doc(db, 'videoPosts', videoId), {
+      sharesCount: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteVideoPostFromFirestore(
+  videoId: string
+): Promise<void> {
+  const path = `videoPosts/${videoId}`;
+  try {
+    const commentsSnap = await getDocs(
+      query(collection(db, 'videoPosts', videoId, 'comments'), limit(100))
+    );
+    const batch = writeBatch(db);
+    for (const commentDoc of commentsSnap.docs) {
+      batch.delete(commentDoc.ref);
+    }
+    batch.delete(doc(db, 'videoPosts', videoId));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeVideoComments(
+  videoId: string,
+  onData: (comments: VideoComment[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = `videoPosts/${videoId}/comments`;
+  const q = query(collection(db, 'videoPosts', videoId, 'comments'), limit(100));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: VideoComment[] = [];
+      for (const d of snapshot.docs) {
+        const data = d.data();
+        if (!isValidSlotId(data.authorId)) continue;
+        const text = typeof data.text === 'string' ? data.text.trim() : '';
+        if (!text) continue;
+
+        const rawClass = data.authorClass;
+        const authorClass: ClassOption | '' =
+          rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
+
+        items.push({
+          id: d.id,
+          videoId: typeof data.videoId === 'string' ? data.videoId : videoId,
+          authorId: data.authorId,
+          authorName:
+            typeof data.authorName === 'string' && data.authorName.trim()
+              ? data.authorName.trim()
+              : 'ব্যবহারকারী',
+          authorRoll: typeof data.authorRoll === 'string' ? data.authorRoll : '',
+          authorClass,
+          text,
+          createdAt: toMillis(data.createdAt),
+        });
+      }
+
+      items.sort((a, b) => a.createdAt - b.createdAt);
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function addVideoCommentToFirestore(params: {
+  videoId: string;
+  authorId: UserProfileSlotId;
+  authorName: string;
+  authorRoll: string;
+  authorClass: ClassOption | '';
+  text: string;
+}): Promise<void> {
+  const slot = USER_PROFILE_SLOTS.find((s) => s.id === params.authorId);
+  const cleanText = params.text.trim().slice(0, 500);
+  if (!slot || !cleanText) return;
+
+  const commentId = `vcmt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const path = `videoPosts/${params.videoId}/comments/${commentId}`;
+  const videoRef = doc(db, 'videoPosts', params.videoId);
+  const commentRef = doc(
+    db,
+    'videoPosts',
+    params.videoId,
+    'comments',
+    commentId
+  );
+
+  const cleanName = (params.authorName.trim() || slot.defaultLabel).slice(0, 100);
+  const cleanRoll = params.authorRoll.trim().slice(0, 30);
+  const cleanClass: ClassOption | '' =
+    params.authorClass === '' || isValidClassName(params.authorClass)
+      ? params.authorClass
+      : '';
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const videoSnap = await tx.get(videoRef);
+      if (!videoSnap.exists()) return;
+      const currentCount =
+        typeof videoSnap.data().commentsCount === 'number'
+          ? videoSnap.data().commentsCount
+          : 0;
+
+      tx.set(commentRef, {
+        videoId: params.videoId,
+        authorId: slot.id,
+        authorName: cleanName,
+        authorRoll: cleanRoll,
+        authorClass: cleanClass,
+        text: cleanText,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.update(videoRef, {
+        commentsCount: Math.max(0, currentCount) + 1,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteVideoCommentFromFirestore(
+  videoId: string,
+  commentId: string
+): Promise<void> {
+  const path = `videoPosts/${videoId}/comments/${commentId}`;
+  const videoRef = doc(db, 'videoPosts', videoId);
+  const commentRef = doc(db, 'videoPosts', videoId, 'comments', commentId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const videoSnap = await tx.get(videoRef);
+      const commentSnap = await tx.get(commentRef);
+      if (!commentSnap.exists()) return;
+
+      tx.delete(commentRef);
+
+      if (videoSnap.exists()) {
+        const currentCount =
+          typeof videoSnap.data().commentsCount === 'number'
+            ? videoSnap.data().commentsCount
+            : 0;
+        if (currentCount > 0) {
+          tx.update(videoRef, {
+            commentsCount: currentCount - 1,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+
+
+
 

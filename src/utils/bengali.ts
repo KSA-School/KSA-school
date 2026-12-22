@@ -160,35 +160,47 @@ export function compareDirectoryEntriesById(
 }
 
 export function normalizeOtpInput(raw: string): string {
-  return toEnglishDigits(raw).trim().slice(0, 20);
+  return toEnglishDigits(raw).replace(/\D/g, '').slice(0, 6);
 }
 
-export function buildWhatsAppOtpUrl(
-  entry: {
-    name: string;
-    className: string;
-    memberId: string;
-    roll: string;
-    fatherName: string;
-    motherName: string;
-    mobile: string;
-    gmail: string;
-  },
-  fallbackEmail: string
-): string {
-  const emailToSend = (entry.gmail || fallbackEmail || '').trim();
-  const lines = [
-    'আসসালামু আলাইকুম, আমি কুড়িঘর শিশু একাডেমী অ্যাপের ওটিপি যাচাইয়ের জন্য আমার তথ্য পাঠাচ্ছি:',
-    `নাম: ${entry.name || '-'}`,
-    `শ্রেণি: ${entry.className || '-'}`,
-    `আইডি: ${entry.memberId || '-'}`,
-    `রোল: ${entry.roll || '-'}`,
-    `পিতার নাম: ${entry.fatherName || '-'}`,
-    `মাতার নাম: ${entry.motherName || '-'}`,
-    `মোবাইল: ${entry.mobile || '-'}`,
-    `জিমেইল: ${emailToSend || '-'}`,
-  ];
-  return `https://wa.me/8801312234266?text=${encodeURIComponent(lines.join('\n'))}`;
+export function normalizePhoneToE164(raw: string): string {
+  const en = toEnglishDigits(raw).trim();
+  if (!en) return '';
+  const stripped = en.replace(/[^+\d]/g, '');
+  const digits = stripped.replace(/\D/g, '');
+  if (!digits) return '';
+
+  if (stripped.startsWith('+')) {
+    if (digits.startsWith('8801') && digits.length === 13) {
+      return `+${digits}`;
+    }
+    if (digits.length >= 8 && digits.length <= 15) {
+      return `+${digits}`;
+    }
+    return '';
+  }
+
+  if (digits.startsWith('8801') && digits.length === 13) {
+    return `+${digits}`;
+  }
+  if (digits.startsWith('01') && digits.length === 11) {
+    return `+88${digits}`;
+  }
+  if (digits.startsWith('1') && digits.length === 10) {
+    return `+880${digits}`;
+  }
+  if (digits.length >= 8 && digits.length <= 15) {
+    return `+${digits}`;
+  }
+  return '';
+}
+
+export function toLocalBangladeshiPhone(e164: string): string {
+  const normalized = normalizePhoneToE164(e164);
+  if (normalized.startsWith('+880') && normalized.length === 14) {
+    return normalized.slice(3);
+  }
+  return normalized || e164.trim();
 }
 
 export function computeClassRanks(

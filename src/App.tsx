@@ -3,102 +3,116 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, GraduationCap, LogOut, Menu, X } from 'lucide-react';
-import {
-  getRedirectResult,
-  onAuthStateChanged,
-  signInWithPopup,
-  signInWithRedirect,
-  signOut,
-  type User,
-} from 'firebase/auth';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, GraduationCap, Menu, X } from 'lucide-react';
 import AdminPanel, { type AdminSubPage } from './components/AdminPanel';
 import ChatView from './components/ChatView';
 import ContactPage from './components/ContactPage';
-import GalleryUploadView from './components/GalleryUploadView';
-import LoginFlowPage from './components/LoginFlowPage';
-import MarksheetManager from './components/MarksheetManager';
+import FloatingBottomNav, {
+  type BottomNavKey,
+} from './components/FloatingBottomNav';
 import { OfflineIndicator } from './components/PWAInstallButton';
-import StudentDirectoryManager from './components/StudentDirectoryManager';
+import PWAInstallGate, { readPwaGateBypass } from './components/PWAInstallGate';
+import PhoneAuthModal from './components/PhoneAuthModal';
+import PhotoPostsView from './components/PhotoPostsView';
+import { usePWAInstall } from './hooks/usePWAInstall';
+import type { AuthSession } from './services/authService';
+import QuizPlayView from './components/QuizPlayView';
 import StudentPanel from './components/StudentPanel';
-import { auth, googleProvider } from './firebase';
+import TempVoiceNumberTool from './components/TempVoiceNumberTool';
+import UserSettingsView from './components/UserSettingsView';
 import {
   addDirectoryEntryToFirestore,
   addGalleryImagesToFirestore,
+  addQuizQuestionToFirestore,
   approveDirectoryEntriesInFirestore,
   cancelDirectoryEntriesInFirestore,
-  checkUserIsAdmin,
-  claimStudentDirectoryEntry,
-  createStudentProfileFromPhone,
-  deleteUserAccessFromFirestore,
-  getOwnDirectoryEntry,
+  createPhotoPostInFirestore,
+  createVideoPostInFirestore,
+  deletePhotoPostFromFirestore,
+  deleteQuizQuestionFromFirestore,
+  deleteVideoPostFromFirestore,
+  incrementPhotoPostShareInFirestore,
+  incrementVideoPostShareInFirestore,
   removeGalleryImageFromFirestore,
+  resetQuizLeaderboardEntryFromFirestore,
+  resetTodayQuizLeaderboardFromFirestore,
   saveMarksheetToFirestore,
-  saveOtpSettingsToFirestore,
-  saveUserAccessToFirestore,
-  subscribeAllUserAccess,
-  subscribeContacts,
+  saveUserProfileToFirestore,
+  fetchContacts,
+  fetchGalleryImages,
+  fetchQuizQuestions,
   subscribeDirectoryEntries,
-  subscribeGalleryImages,
   subscribeMarksheets,
-  subscribeOtpSettings,
-  subscribeOwnUserAccess,
-  subscribeStudentDirectoryIndex,
-  subscribeStudentProfile,
-  syncMissingDirectoryIndexDocs,
+  subscribePhotoPosts,
+  subscribeTodayQuizLeaderboard,
+  subscribeUserProfiles,
+  subscribeVideoPosts,
+  submitQuizLeaderboardScore,
+  togglePhotoPostLikeInFirestore,
+  toggleVideoPostLikeInFirestore,
   updateDirectoryEntryInFirestore,
-  verifyStudentOtpInFirestore,
+  updateQuizQuestionInFirestore,
 } from './services/firestoreService';
 import {
-  STUDENT_CLASS_OPTIONS,
+  USER_PROFILE_SLOTS,
+  createDefaultUserProfiles,
   type ClassOption,
   type ContactEntry,
   type DirectoryEntry,
   type Marksheet,
-  type MarksheetPermissions,
-  type OtpSettings,
   type StudentClassOption,
-  type StudentDirectoryIndexItem,
-  type StudentProfile,
   type SubjectMarks,
-  type UserAccess,
-  type UserAccessButtons,
+  type UserProfile,
+  type UserProfileSlotId,
 } from './types/directory';
 import type { GalleryImage } from './types/gallery';
-import { emailToAccessId } from './utils/bengali';
+import type { PhotoPost, VideoPost } from './types/posts';
+import {
+  getDhakaDateKey,
+  type QuizLeaderboardEntry,
+  type QuizQuestionInput,
+  type QuizQuestionItem,
+} from './types/quiz';
 
 type PageView =
   | 'student'
-  | 'login'
   | 'admin'
   | 'contact'
-  | 'delegated-students'
-  | 'delegated-upload'
-  | 'delegated-marksheet';
+  | 'student-quiz'
+  | 'student-posts'
+  | 'student-settings';
 
-function formatAuthErrorMessage(code: string): string {
-  const host = typeof window !== 'undefined' ? window.location.hostname : '';
-  switch (code) {
-    case 'auth/unauthorized-domain':
-      return `এই ডোমেইন (${host}) Firebase-এ অনুমোদিত নয়। Firebase Console > Authentication > Settings > Authorized domains-এ এটি যোগ করুন।`;
-    case 'auth/popup-blocked':
-      return 'ব্রাউজার পপ-আপ ব্লক করেছে। অনুগ্রহ করে পপ-আপ অনুমতি দিন অথবা আবার চেষ্টা করুন।';
-    case 'auth/popup-closed-by-user':
-    case 'auth/cancelled-popup-request':
-      return 'লগইন উইন্ডো বন্ধ করা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।';
-    case 'auth/network-request-failed':
-      return 'ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।';
-    default:
-      return code
-        ? `লগইন করা যায়নি (${code})। অনুগ্রহ করে আবার চেষ্টা করুন।`
-        : 'লগইন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।';
+const ACTIVE_USER_STORAGE_KEY = 'ksa_active_user_slot';
+
+function readStoredActiveUserId(): UserProfileSlotId {
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_USER_STORAGE_KEY);
+    if (USER_PROFILE_SLOTS.some((s) => s.id === raw)) {
+      return raw as UserProfileSlotId;
+    }
+  } catch {
+    // Ignore storage read errors
   }
+  return 'user-1';
 }
 
 export default function App() {
+  const { isStandalone } = usePWAInstall();
+  const [gateBypassed, setGateBypassed] = useState<boolean>(() =>
+    readPwaGateBypass()
+  );
+
+  if (!isStandalone && !gateBypassed) {
+    return <PWAInstallGate onBypass={() => setGateBypassed(true)} />;
+  }
+
+  return <SchoolApp />;
+}
+
+function SchoolApp() {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [activePage, setActivePage] = useState<PageView>('login');
+  const [activePage, setActivePage] = useState<PageView>('student');
   const [contactReturnTo, setContactReturnTo] = useState<'student' | 'admin'>(
     'student'
   );
@@ -110,281 +124,277 @@ export default function App() {
   const [marksheetStudentId, setMarksheetStudentId] = useState<string | null>(
     null
   );
-  const [loginSelectedClass, setLoginSelectedClass] =
-    useState<ClassOption | null>(null);
+  const [feedTab, setFeedTab] = useState<'posts' | 'videos'>('posts');
+  const [photoUploadTrigger, setPhotoUploadTrigger] = useState<number>(0);
+  const [scrollSignal, setScrollSignal] = useState<{
+    dir: 'up' | 'down';
+    ts: number;
+  } | null>(null);
+  const [isFeedOverlayOpen, setIsFeedOverlayOpen] = useState<boolean>(false);
+  const [voiceToolOpen, setVoiceToolOpen] = useState<boolean>(false);
+  // Session token is kept strictly in React memory (never persisted to localStorage).
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
+  const [authModalReason, setAuthModalReason] = useState<string>('');
+  const pendingAuthActionRef = useRef<(() => void) | null>(null);
 
-  const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [phoneVerified, setPhoneVerified] = useState(false);
+  const requireAuth = useCallback(
+    (reasonLabel: string, action: () => void) => {
+      if (authSession) {
+        action();
+        return;
+      }
+      pendingAuthActionRef.current = action;
+      setAuthModalReason(reasonLabel);
+      setMenuOpen(false);
+      setAuthModalOpen(true);
+    },
+    [authSession]
+  );
+
+  const handleAuthSuccess = useCallback((session: AuthSession) => {
+    setAuthSession(session);
+    setAuthModalOpen(false);
+    const pending = pendingAuthActionRef.current;
+    pendingAuthActionRef.current = null;
+    setAuthModalReason('');
+    if (pending) {
+      pending();
+    }
+  }, []);
+
+  const handleLogout = useCallback(() => {
+    setAuthSession(null);
+    pendingAuthActionRef.current = null;
+    setMenuOpen(false);
+    setActiveChatContact(null);
+    setActivePage('student');
+  }, []);
+
+  const [showCountdownBanner, setShowCountdownBanner] = useState<boolean>(
+    () => {
+      try {
+        const stored = window.localStorage.getItem(
+          'ksa_show_countdown_banner_v1'
+        );
+        return stored === null ? true : stored === '1';
+      } catch {
+        return true;
+      }
+    }
+  );
+  const toggleCountdownBanner = () => {
+    setShowCountdownBanner((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(
+          'ksa_show_countdown_banner_v1',
+          next ? '1' : '0'
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+  const [pageSlideDir, setPageSlideDir] = useState<'left' | 'right' | null>(
+    null
+  );
+  const pageSlideTimerRef = useRef<number | null>(null);
 
   const [galleryImages, setGalleryImages] = useState<GalleryImage[]>([]);
   const [contacts, setContacts] = useState<ContactEntry[]>([]);
   const [directoryEntries, setDirectoryEntries] = useState<DirectoryEntry[]>([]);
-  const [directoryIndex, setDirectoryIndex] = useState<StudentDirectoryIndexItem[]>([]);
-  const [directoryIndexLoaded, setDirectoryIndexLoaded] = useState(false);
   const [marksheets, setMarksheets] = useState<Record<string, Marksheet>>({});
-  const [allUserAccess, setAllUserAccess] = useState<UserAccess[]>([]);
-  const [ownAccess, setOwnAccess] = useState<UserAccess | null>(null);
-  const [studentProfile, setStudentProfile] = useState<StudentProfile | null>(null);
-  const [studentProfileLoaded, setStudentProfileLoaded] = useState(false);
-  const [claimedDirectoryEntry, setClaimedDirectoryEntry] =
-    useState<DirectoryEntry | null>(null);
-  const [otpSettings, setOtpSettings] = useState<OtpSettings | null>(null);
+  const [quizQuestions, setQuizQuestions] = useState<QuizQuestionItem[]>([]);
+  const [todayDateKey, setTodayDateKey] = useState<string>(() =>
+    getDhakaDateKey()
+  );
+  const [quizLeaderboard, setQuizLeaderboard] = useState<
+    QuizLeaderboardEntry[]
+  >([]);
+  const [photoPosts, setPhotoPosts] = useState<PhotoPost[]>([]);
+  const [videoPosts, setVideoPosts] = useState<VideoPost[]>([]);
+  const [userProfiles, setUserProfiles] = useState<UserProfile[]>(() =>
+    createDefaultUserProfiles()
+  );
+  const [activeUserId, setActiveUserId] = useState<UserProfileSlotId>(() =>
+    readStoredActiveUserId()
+  );
   const [runtimeError, setRuntimeError] = useState<Error | null>(null);
 
   const menuContainerRef = useRef<HTMLDivElement>(null);
-  const syncedIndexIdsRef = useRef<Set<string>>(new Set());
 
   if (runtimeError) {
     throw runtimeError;
   }
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
-      setPhoneVerified(Boolean(nextUser?.phoneNumber));
-      if (!nextUser) {
-        setIsAdmin(false);
-        setAllUserAccess([]);
-        setOwnAccess(null);
-        setDirectoryEntries([]);
-        setDirectoryIndex([]);
-        setDirectoryIndexLoaded(false);
-        setMarksheets({});
-        setStudentProfile(null);
-        setStudentProfileLoaded(false);
-        setClaimedDirectoryEntry(null);
-        setOtpSettings(null);
-        syncedIndexIdsRef.current = new Set();
-        setAuthReady(true);
-        return;
-      }
+    const syncDateKey = () => {
+      const next = getDhakaDateKey();
+      setTodayDateKey((prev) => (prev === next ? prev : next));
+    };
+    const timer = window.setInterval(syncDateKey, 30000);
+    window.addEventListener('focus', syncDateKey);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', syncDateKey);
+    };
+  }, []);
 
-      try {
-        if (window.sessionStorage.getItem('ksa_pending_login_flow') === '1') {
-          window.sessionStorage.removeItem('ksa_pending_login_flow');
-          setActivePage('login');
-        }
-      } catch {
-        // ignore storage errors
-      }
+  // Track which data slices have been visited so heavy collections never load on startup
+  // and switching back between visited tabs reuses the active live listener instead of re-fetching.
+  const needsGallery =
+    activePage === 'student' ||
+    (activePage === 'admin' && adminSubPage === 'upload');
+  const needsContacts = activePage === 'contact';
+  const needsDirectory =
+    activePage === 'admin' &&
+    (adminSubPage === 'students' || adminSubPage === 'marksheet');
+  const needsMarksheets =
+    activePage === 'admin' && adminSubPage === 'marksheet';
+  const needsQuiz =
+    activePage === 'student-quiz' ||
+    (activePage === 'admin' && adminSubPage === 'quiz');
+  const needsPhotoPosts =
+    (activePage === 'student-posts' && feedTab === 'posts') ||
+    (activePage === 'admin' && adminSubPage === 'upload');
+  const needsVideoPosts =
+    (activePage === 'student-posts' && feedTab === 'videos') ||
+    (activePage === 'admin' && adminSubPage === 'upload');
 
-      void checkUserIsAdmin(
-        nextUser.uid,
-        nextUser.email,
-        nextUser.emailVerified
-      )
-        .then((adminFlag) => {
-          setIsAdmin(adminFlag);
-          setAuthReady(true);
-        })
-        .catch(() => {
-          setIsAdmin(false);
-          setAuthReady(true);
-        });
+  const [loadedSlices, setLoadedSlices] = useState({
+    gallery: true,
+    contacts: false,
+    directory: false,
+    marksheets: false,
+    quiz: false,
+    photoPosts: false,
+    videoPosts: false,
+  });
+
+  useEffect(() => {
+    setLoadedSlices((prev) => {
+      const next = {
+        gallery: prev.gallery || needsGallery,
+        contacts: prev.contacts || needsContacts,
+        directory: prev.directory || needsDirectory,
+        marksheets: prev.marksheets || needsMarksheets,
+        quiz: prev.quiz || needsQuiz,
+        photoPosts: prev.photoPosts || needsPhotoPosts,
+        videoPosts: prev.videoPosts || needsVideoPosts,
+      };
+      if (
+        next.gallery === prev.gallery &&
+        next.contacts === prev.contacts &&
+        next.directory === prev.directory &&
+        next.marksheets === prev.marksheets &&
+        next.quiz === prev.quiz &&
+        next.photoPosts === prev.photoPosts &&
+        next.videoPosts === prev.videoPosts
+      ) {
+        return prev;
+      }
+      return next;
     });
+  }, [
+    needsGallery,
+    needsContacts,
+    needsDirectory,
+    needsMarksheets,
+    needsQuiz,
+    needsPhotoPosts,
+    needsVideoPosts,
+  ]);
 
-    void getRedirectResult(auth).catch((err: unknown) => {
-      const code =
-        err && typeof err === 'object' && 'code' in err
-          ? String((err as { code?: unknown }).code ?? '')
-          : '';
-      if (code) {
-        setAuthError(formatAuthErrorMessage(code));
-      }
-    });
-
-    return unsubscribe;
+  // Tiny core listener (5 profile docs) always active for active-user identity & avatars
+  useEffect(() => {
+    const unsubUserProfiles = subscribeUserProfiles(
+      setUserProfiles,
+      setRuntimeError
+    );
+    return () => unsubUserProfiles();
   }, []);
 
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified) {
-      setGalleryImages([]);
-      setContacts([]);
-      return;
-    }
-
-    const unsubImages = subscribeGalleryImages(setGalleryImages, setRuntimeError);
-    const unsubContacts = subscribeContacts(setContacts, setRuntimeError);
-
-    return () => {
-      unsubImages();
-      unsubContacts();
-    };
-  }, [authReady, user]);
-
-  useEffect(() => {
-    if (!authReady || !user || !isAdmin) {
-      setAllUserAccess([]);
-      setOtpSettings(null);
-      return;
-    }
-
-    const unsubAccess = subscribeAllUserAccess(setAllUserAccess, setRuntimeError);
-    const unsubOtp = subscribeOtpSettings(setOtpSettings, setRuntimeError);
-
-    return () => {
-      unsubAccess();
-      unsubOtp();
-    };
-  }, [authReady, user, isAdmin]);
-
-  useEffect(() => {
-    if (!authReady || !user || !user.email || !user.emailVerified) {
-      setOwnAccess(null);
-      return;
-    }
-
-    return subscribeOwnUserAccess(user.email, setOwnAccess, setRuntimeError);
-  }, [authReady, user]);
-
-  useEffect(() => {
-    if (!authReady || !user || !user.emailVerified) {
-      setDirectoryIndex([]);
-      setDirectoryIndexLoaded(false);
-      return;
-    }
-
-    return subscribeStudentDirectoryIndex(
-      (items) => {
-        setDirectoryIndex(items);
-        setDirectoryIndexLoaded(true);
-      },
-      setRuntimeError
-    );
-  }, [authReady, user]);
-
-  useEffect(() => {
-    if (!authReady || !user || isAdmin || !user.emailVerified) {
-      setStudentProfile(null);
-      setStudentProfileLoaded(Boolean(authReady && (!user || isAdmin)));
-      setClaimedDirectoryEntry(null);
-      return;
-    }
-
-    setStudentProfileLoaded(false);
-    return subscribeStudentProfile(
-      user.uid,
-      (profile) => {
-        setStudentProfile(profile);
-        setStudentProfileLoaded(true);
-      },
-      setRuntimeError
-    );
-  }, [authReady, user, isAdmin]);
-
-  useEffect(() => {
-    if (!studentProfile?.studentId || !user || isAdmin) {
-      setClaimedDirectoryEntry(null);
-      return;
-    }
-    if (claimedDirectoryEntry?.id === studentProfile.studentId) {
-      return;
-    }
-    let cancelled = false;
-    void getOwnDirectoryEntry(studentProfile.studentId)
-      .then((entry) => {
-        if (!cancelled) {
-          setClaimedDirectoryEntry(entry);
-        }
+    if (!loadedSlices.gallery) return;
+    let active = true;
+    fetchGalleryImages()
+      .then((items) => {
+        if (active) setGalleryImages(items);
       })
-      .catch(() => {
-        // errors handled by getOwnDirectoryEntry
+      .catch((err) => {
+        if (active) {
+          setRuntimeError(err instanceof Error ? err : new Error(String(err)));
+        }
       });
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [studentProfile?.studentId, user, isAdmin, claimedDirectoryEntry?.id]);
+  }, [loadedSlices.gallery]);
 
   useEffect(() => {
-    if (
-      !authReady ||
-      !user ||
-      isAdmin ||
-      !studentProfileLoaded ||
-      studentProfile ||
-      !user.phoneNumber ||
-      !user.email
-    ) {
-      return;
-    }
-    void createStudentProfileFromPhone(user.uid, user.email, user.phoneNumber).catch(
-      (error: unknown) => {
-        setAuthError(error instanceof Error ? error.message : 'প্রোফাইল তৈরি করা যায়নি।');
-      }
-    );
-  }, [authReady, user, isAdmin, studentProfileLoaded, studentProfile]);
-
-  useEffect(() => {
-    const canReadDirectory = Boolean(
-      authReady &&
-        user &&
-        (isAdmin || ownAccess?.buttons.addStudent || ownAccess?.buttons.marksheet)
-    );
-    const canReadMarksheets = Boolean(
-      authReady && user && (isAdmin || ownAccess?.buttons.marksheet)
-    );
-
-    const unsubDirectory = canReadDirectory
-      ? subscribeDirectoryEntries(setDirectoryEntries, setRuntimeError)
-      : undefined;
-    if (!canReadDirectory) {
-      setDirectoryEntries([]);
-    }
-
-    const unsubMarksheets = canReadMarksheets
-      ? subscribeMarksheets(setMarksheets, setRuntimeError)
-      : undefined;
-    if (!canReadMarksheets) {
-      setMarksheets({});
-    }
-
+    if (!loadedSlices.contacts) return;
+    let active = true;
+    fetchContacts()
+      .then((items) => {
+        if (active) setContacts(items);
+      })
+      .catch((err) => {
+        if (active) {
+          setRuntimeError(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
     return () => {
-      unsubDirectory?.();
-      unsubMarksheets?.();
+      active = false;
     };
-  }, [authReady, user, isAdmin, ownAccess]);
+  }, [loadedSlices.contacts]);
 
   useEffect(() => {
-    if (!isAdmin || !directoryIndexLoaded || directoryEntries.length === 0) {
-      return;
-    }
-    const existingIds = new Set<string>(directoryIndex.map((item) => item.id));
-    for (const syncedId of syncedIndexIdsRef.current) {
-      existingIds.add(syncedId);
-    }
-    const missing = directoryEntries.filter((entry) => !existingIds.has(entry.id));
-    if (missing.length === 0) return;
-    for (const entry of missing) {
-      syncedIndexIdsRef.current.add(entry.id);
-    }
-    void syncMissingDirectoryIndexDocs(missing, new Set()).catch((err) => {
-      setRuntimeError(err instanceof Error ? err : new Error(String(err)));
-    });
-  }, [isAdmin, directoryIndexLoaded, directoryEntries, directoryIndex]);
+    if (!loadedSlices.directory) return;
+    return subscribeDirectoryEntries(setDirectoryEntries, setRuntimeError);
+  }, [loadedSlices.directory]);
 
   useEffect(() => {
-    if (!authReady) return;
-    if (
-      activePage === 'delegated-students' &&
-      !ownAccess?.buttons.addStudent
-    ) {
-      setActivePage('student');
-    } else if (
-      activePage === 'delegated-upload' &&
-      !ownAccess?.buttons.uploadImage
-    ) {
-      setActivePage('student');
-    } else if (
-      activePage === 'delegated-marksheet' &&
-      !ownAccess?.buttons.marksheet
-    ) {
-      setMarksheetStudentId(null);
-      setActivePage('student');
-    }
-  }, [authReady, activePage, ownAccess]);
+    if (!loadedSlices.marksheets) return;
+    return subscribeMarksheets(setMarksheets, setRuntimeError);
+  }, [loadedSlices.marksheets]);
+
+  useEffect(() => {
+    if (!loadedSlices.quiz) return;
+    let active = true;
+    fetchQuizQuestions()
+      .then((items) => {
+        if (active) setQuizQuestions(items);
+      })
+      .catch((err) => {
+        if (active) {
+          setRuntimeError(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [loadedSlices.quiz]);
+
+  useEffect(() => {
+    if (!loadedSlices.quiz) return;
+    return subscribeTodayQuizLeaderboard(
+      todayDateKey,
+      setQuizLeaderboard,
+      setRuntimeError
+    );
+  }, [loadedSlices.quiz, todayDateKey]);
+
+  useEffect(() => {
+    if (!loadedSlices.photoPosts) return;
+    return subscribePhotoPosts(setPhotoPosts, setRuntimeError);
+  }, [loadedSlices.photoPosts]);
+
+  useEffect(() => {
+    if (!loadedSlices.videoPosts) return;
+    return subscribeVideoPosts(setVideoPosts, setRuntimeError);
+  }, [loadedSlices.videoPosts]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -411,87 +421,47 @@ export default function App() {
     };
   }, []);
 
-  const isBootstrapping =
-    !authReady || (Boolean(user) && !isAdmin && !studentProfileLoaded);
-  const isLoggedInAndVerified = Boolean(
-    authReady && user && (isAdmin || studentProfile?.otpVerified)
-  );
-  const needsIdClaim = Boolean(
-    authReady && user && !isAdmin && studentProfileLoaded && !studentProfile
-  );
-  const needsOtpVerify = Boolean(
-    authReady && user && !isAdmin && studentProfile && !studentProfile.otpVerified
-  );
-  const nextPhoneVerification = Boolean(
-    authReady && user && !isAdmin && !user.phoneNumber && !phoneVerified
-  );
-
-  useEffect(() => {
-    if (!authReady) return;
-    if (!user) {
-      setMenuOpen(false);
-      setActiveChatContact(null);
-      setLoginSelectedClass(null);
-      setActivePage('login');
-      return;
-    }
-    if (isAdmin) {
-      if (activePage === 'login') {
-        setActivePage('admin');
-      }
-      return;
-    }
-    if (!studentProfileLoaded) return;
-    if (nextPhoneVerification) {
-      setMenuOpen(false);
-      setActivePage('login');
-      return;
-    }
-    if (!studentProfile) {
-      setMenuOpen(false);
-      setActiveChatContact(null);
-      setActivePage('login');
-      return;
-    }
-    if (!studentProfile.otpVerified) {
-      setMenuOpen(false);
-      if (activePage !== 'login' && activePage !== 'student') {
-        setActivePage('student');
-      }
-      return;
-    }
-    if (activePage === 'login') {
-      setActivePage('student');
-    }
-  }, [
-    authReady,
-    user,
-    isAdmin,
-    studentProfileLoaded,
-    studentProfile,
-    activePage,
-    nextPhoneVerification,
-  ]);
-
-  const showLoginView =
-    !isBootstrapping &&
-    (!user || nextPhoneVerification || (needsOtpVerify && activePage === 'login'));
-
-  const canGoBack = showLoginView
-    ? Boolean(
-        user &&
-          (loginSelectedClass !== null ||
-            (needsOtpVerify && activePage === 'login'))
-      )
-    : activePage !== 'student';
-
+  const canGoBack = activePage !== 'student';
   const isOnHomePage = !canGoBack;
 
-  const navigateTo = (page: PageView) => {
+  const triggerPageSlide = useCallback((dir: 'left' | 'right') => {
+    if (pageSlideTimerRef.current !== null) {
+      window.clearTimeout(pageSlideTimerRef.current);
+    }
+    setPageSlideDir(null);
+    window.requestAnimationFrame(() => {
+      setPageSlideDir(dir);
+      pageSlideTimerRef.current = window.setTimeout(() => {
+        setPageSlideDir(null);
+        pageSlideTimerRef.current = null;
+      }, 300);
+    });
+  }, []);
+
+  const getCurrentSwipeIndex = useCallback((): number => {
+    if (activePage === 'student-posts') {
+      return feedTab === 'videos' ? 1 : 0;
+    }
+    if (activePage === 'student-settings') {
+      return 2;
+    }
+    return -1;
+  }, [activePage, feedTab]);
+
+  const getPageLabel = (page: PageView): string => {
+    if (page === 'admin') return 'এডমিন প্যানেল';
+    if (page === 'student-quiz') return 'কুইজ গেইম';
+    if (page === 'student-posts') return 'ছবি ও ভিডিও পোস্ট';
+    if (page === 'student-settings') return 'প্রোফাইল ও সেটিংস';
+    return '';
+  };
+
+  const navigateToRaw = (page: PageView) => {
     setActivePage(page);
     setActiveChatContact(null);
-    if (page === 'login') {
-      setLoginSelectedClass(null);
+    if (page !== 'student-posts') {
+      setIsFeedOverlayOpen(false);
+      setPhotoUploadTrigger(0);
     }
     if (page === 'admin') {
       setAdminSubPage('dashboard');
@@ -501,6 +471,184 @@ export default function App() {
     setMenuOpen(false);
   };
 
+  const navigateTo = (page: PageView) => {
+    if (
+      page === 'admin' ||
+      page === 'student-quiz' ||
+      page === 'student-posts' ||
+      page === 'student-settings'
+    ) {
+      requireAuth(getPageLabel(page), () => navigateToRaw(page));
+      return;
+    }
+    navigateToRaw(page);
+  };
+
+  const handleFeedScroll = useCallback((dir: 'up' | 'down') => {
+    setScrollSignal({ dir, ts: Date.now() });
+  }, []);
+
+  const handleOverlayChange = useCallback((isOpen: boolean) => {
+    setIsFeedOverlayOpen(isOpen);
+  }, []);
+
+  const handleOpenPostsTab = useCallback(() => {
+    requireAuth('পোস্ট পেজ', () => {
+      const currIdx = getCurrentSwipeIndex();
+      if (currIdx > 0) {
+        triggerPageSlide('left');
+      }
+      setPhotoUploadTrigger(0);
+      setFeedTab('posts');
+      setActivePage('student-posts');
+      setActiveChatContact(null);
+      setMenuOpen(false);
+      if (currIdx === 0) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    });
+  }, [getCurrentSwipeIndex, requireAuth, triggerPageSlide]);
+
+  const handleOpenVideosTab = useCallback(() => {
+    requireAuth('ভিডিও রিলস', () => {
+      const currIdx = getCurrentSwipeIndex();
+      if (currIdx !== -1 && currIdx !== 1) {
+        triggerPageSlide(currIdx < 1 ? 'right' : 'left');
+      }
+      setPhotoUploadTrigger(0);
+      setFeedTab('videos');
+      setActivePage('student-posts');
+      setActiveChatContact(null);
+      setMenuOpen(false);
+    });
+  }, [getCurrentSwipeIndex, requireAuth, triggerPageSlide]);
+
+  const handleOpenPhotoUpload = useCallback(() => {
+    requireAuth('ছবি আপলোড', () => {
+      if (activePage !== 'student-posts') {
+        setFeedTab('posts');
+      }
+      setActivePage('student-posts');
+      setActiveChatContact(null);
+      setMenuOpen(false);
+      setPhotoUploadTrigger((prev) => prev + 1);
+    });
+  }, [activePage, requireAuth]);
+
+  const handleOpenProfilePage = useCallback(() => {
+    requireAuth('প্রোফাইল ও সেটিংস', () => {
+      const currIdx = getCurrentSwipeIndex();
+      if (currIdx !== -1 && currIdx < 2) {
+        triggerPageSlide('right');
+      }
+      setPhotoUploadTrigger(0);
+      setFeedTab('posts');
+      setIsFeedOverlayOpen(false);
+      setActivePage('student-settings');
+      setActiveChatContact(null);
+      setMenuOpen(false);
+    });
+  }, [getCurrentSwipeIndex, requireAuth, triggerPageSlide]);
+
+  // Full-screen horizontal swipe navigation: পোস্ট ↔ ভিডিও ↔ প্রোফাইল
+  useEffect(() => {
+    const currentIdx = getCurrentSwipeIndex();
+    if (currentIdx === -1 || isFeedOverlayOpen || menuOpen) {
+      return;
+    }
+
+    let startX = 0;
+    let startY = 0;
+    let startTime = 0;
+    let ignoreSwipe = false;
+
+    const shouldIgnoreTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Element)) return false;
+      if (
+        target.closest(
+          'input, textarea, select, [contenteditable="true"], [role="dialog"], [role="slider"], [data-no-page-swipe]'
+        )
+      ) {
+        return true;
+      }
+
+      let el: Element | null = target;
+      while (el && el !== document.body) {
+        const style = window.getComputedStyle(el);
+        const overflowX = style.overflowX;
+        if (
+          (overflowX === 'auto' || overflowX === 'scroll') &&
+          el.scrollWidth > el.clientWidth + 4
+        ) {
+          return true;
+        }
+        el = el.parentElement;
+      }
+      return false;
+    };
+
+    const handleTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1) {
+        ignoreSwipe = true;
+        return;
+      }
+      ignoreSwipe = shouldIgnoreTarget(event.target);
+      startX = event.touches[0].clientX;
+      startY = event.touches[0].clientY;
+      startTime = Date.now();
+    };
+
+    const handleTouchEnd = (event: TouchEvent) => {
+      if (ignoreSwipe || event.changedTouches.length === 0) return;
+      const elapsed = Date.now() - startTime;
+      if (elapsed > 750) return;
+
+      const dx = event.changedTouches[0].clientX - startX;
+      const dy = event.changedTouches[0].clientY - startY;
+      if (Math.abs(dx) < 65 || Math.abs(dx) <= Math.abs(dy) * 1.65) {
+        return;
+      }
+
+      if (dx < 0) {
+        // Swipe left -> next page
+        if (currentIdx === 0) {
+          handleOpenVideosTab();
+        } else if (currentIdx === 1) {
+          handleOpenProfilePage();
+        }
+      } else {
+        // Swipe right -> previous page
+        if (currentIdx === 2) {
+          handleOpenVideosTab();
+        } else if (currentIdx === 1) {
+          handleOpenPostsTab();
+        }
+      }
+    };
+
+    window.addEventListener('touchstart', handleTouchStart, { passive: true });
+    window.addEventListener('touchend', handleTouchEnd, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', handleTouchStart);
+      window.removeEventListener('touchend', handleTouchEnd);
+    };
+  }, [
+    getCurrentSwipeIndex,
+    isFeedOverlayOpen,
+    menuOpen,
+    handleOpenPostsTab,
+    handleOpenVideosTab,
+    handleOpenProfilePage,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (pageSlideTimerRef.current !== null) {
+        window.clearTimeout(pageSlideTimerRef.current);
+      }
+    };
+  }, []);
+
   const openContactFrom = (origin: 'student' | 'admin') => {
     setContactReturnTo(origin);
     setActiveChatContact(null);
@@ -508,39 +656,9 @@ export default function App() {
     setMenuOpen(false);
   };
 
-  const openDelegatedPage = (
-    page: 'addStudent' | 'uploadImage' | 'marksheet'
-  ) => {
-    setMenuOpen(false);
-    setActiveChatContact(null);
-    if (page === 'addStudent') {
-      setActivePage('delegated-students');
-      return;
-    }
-    if (page === 'uploadImage') {
-      setActivePage('delegated-upload');
-      return;
-    }
-    const firstAllowedClass =
-      STUDENT_CLASS_OPTIONS.find(
-        (cls) => (ownAccess?.marksheetPermissions[cls]?.length ?? 0) > 0
-      ) ?? 'প্লে';
-    setMarksheetClass(firstAllowedClass);
-    setMarksheetStudentId(null);
-    setActivePage('delegated-marksheet');
-  };
-
   const handleHeaderLeftClick = () => {
     setMenuOpen(false);
     if (!canGoBack) return;
-    if (showLoginView || activePage === 'login') {
-      if (loginSelectedClass !== null) {
-        setLoginSelectedClass(null);
-      } else if (needsOtpVerify) {
-        setActivePage('student');
-      }
-      return;
-    }
     if (activePage === 'contact') {
       if (activeChatContact) {
         setActiveChatContact(null);
@@ -549,17 +667,10 @@ export default function App() {
       }
       return;
     }
-    if (activePage === 'delegated-marksheet') {
-      if (marksheetStudentId !== null) {
-        setMarksheetStudentId(null);
-      } else {
-        setActivePage('student');
-      }
-      return;
-    }
     if (
-      activePage === 'delegated-students' ||
-      activePage === 'delegated-upload'
+      activePage === 'student-quiz' ||
+      activePage === 'student-posts' ||
+      activePage === 'student-settings'
     ) {
       setActivePage('student');
       return;
@@ -581,193 +692,47 @@ export default function App() {
     }
   };
 
-  const handleSignIn = async () => {
-    setAuthError(null);
-    const inIframe = window.self !== window.top;
-    const nav = window.navigator as Navigator & { standalone?: boolean };
-    const isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      nav.standalone === true;
-    const isIOS = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
-
-    const markRedirectIntent = () => {
-      if (activePage === 'login') {
-        try {
-          window.sessionStorage.setItem('ksa_pending_login_flow', '1');
-        } catch {
-          // ignore storage errors
-        }
-      }
-    };
-
-    if (!inIframe && isStandalone && isIOS) {
-      try {
-        markRedirectIntent();
-        await signInWithRedirect(auth, googleProvider);
-      } catch (err: unknown) {
-        const code =
-          err && typeof err === 'object' && 'code' in err
-            ? String((err as { code?: unknown }).code ?? '')
-            : '';
-        setAuthError(formatAuthErrorMessage(code));
-      }
-      return;
-    }
-
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err: unknown) {
-      const code =
-        err && typeof err === 'object' && 'code' in err
-          ? String((err as { code?: unknown }).code ?? '')
-          : '';
-
-      const shouldFallbackToRedirect =
-        !inIframe &&
-        (code === 'auth/popup-blocked' ||
-          code === 'auth/operation-not-supported-in-this-environment' ||
-          (isStandalone && code === 'auth/internal-error'));
-
-      if (shouldFallbackToRedirect) {
-        try {
-          markRedirectIntent();
-          await signInWithRedirect(auth, googleProvider);
-          return;
-        } catch (redirectErr: unknown) {
-          const rCode =
-            redirectErr && typeof redirectErr === 'object' && 'code' in redirectErr
-              ? String((redirectErr as { code?: unknown }).code ?? '')
-              : '';
-          setAuthError(formatAuthErrorMessage(rCode));
-          return;
-        }
-      }
-
-      setAuthError(formatAuthErrorMessage(code));
-    }
-  };
-
-  const handleSignOut = async () => {
-    setAuthError(null);
-    setMenuOpen(false);
-    setActiveChatContact(null);
-    setLoginSelectedClass(null);
-    await signOut(auth);
-    setActivePage('login');
-  };
-
-  const handleClaimStudentId = async (entryId: string) => {
-    if (!user || !user.email) {
-      throw new Error('আগে Google দিয়ে লগইন করুন।');
-    }
-    const entry = await claimStudentDirectoryEntry({
-      entryId,
-      uid: user.uid,
-      email: user.email,
-    });
-    setClaimedDirectoryEntry(entry);
-    setLoginSelectedClass(null);
-    setActivePage('student');
-  };
-
-  const handleVerifyOtp = async (otpCode: string) => {
-    if (!user) return;
-    await verifyStudentOtpInFirestore(user.uid, otpCode);
-  };
-
-  const handleSaveOtp = async (otpCode: string) => {
-    if (!user) {
-      throw new Error('লগইন করা নেই।');
-    }
-    return saveOtpSettingsToFirestore(otpCode, user.uid);
-  };
-
   const handleAddImages = async (
     newImages: Array<{ id: string; name: string; dataUrl: string }>
   ) => {
-    if (!user) return;
-    await addGalleryImagesToFirestore(newImages, user.uid);
+    await addGalleryImagesToFirestore(newImages);
+    const items = await fetchGalleryImages();
+    setGalleryImages(items);
   };
 
   const handleRemoveImage = async (id: string) => {
     await removeGalleryImageFromFirestore(id);
+    setGalleryImages((prev) => prev.filter((img) => img.id !== id));
   };
 
   const handleAddDirectoryEntry = async (
     entry: Omit<DirectoryEntry, 'createdAt' | 'createdBy' | 'approved'>
   ) => {
-    if (!user) return;
-    await addDirectoryEntryToFirestore(entry, user.uid);
+    await addDirectoryEntryToFirestore(entry);
   };
 
   const handleUpdateDirectoryEntry = async (entry: DirectoryEntry) => {
     await updateDirectoryEntryInFirestore(entry);
-    if (isAdmin && user) {
-      const existingAccess = allUserAccess.find(
-        (item) => item.studentId === entry.id
-      );
-      if (existingAccess) {
-        const nextEmail = entry.gmail.trim().toLowerCase();
-        const nextAccessId = nextEmail ? emailToAccessId(nextEmail) : '';
-        if (nextAccessId && nextAccessId === existingAccess.accessId) {
-          await saveUserAccessToFirestore({
-            entry,
-            buttons: existingAccess.buttons,
-            marksheetPermissions: existingAccess.marksheetPermissions,
-            uid: user.uid,
-          });
-        } else {
-          await deleteUserAccessFromFirestore(existingAccess.accessId);
-          if (nextAccessId && nextEmail.length >= 3) {
-            await saveUserAccessToFirestore({
-              entry,
-              buttons: existingAccess.buttons,
-              marksheetPermissions: existingAccess.marksheetPermissions,
-              uid: user.uid,
-            });
-          }
-        }
-      }
+    if (loadedSlices.contacts && entry.approved) {
+      const items = await fetchContacts();
+      setContacts(items);
     }
   };
 
   const handleApproveDirectoryEntries = async (entries: DirectoryEntry[]) => {
     await approveDirectoryEntriesInFirestore(entries);
+    if (loadedSlices.contacts) {
+      const items = await fetchContacts();
+      setContacts(items);
+    }
   };
 
   const handleCancelDirectoryEntries = async (ids: string[]) => {
-    const idSet = new Set(ids);
-    const matchingAccessIds = new Set<string>();
-    for (const access of allUserAccess) {
-      if (idSet.has(access.studentId)) {
-        matchingAccessIds.add(access.accessId);
-      }
+    await cancelDirectoryEntriesInFirestore(ids);
+    if (loadedSlices.contacts) {
+      const idSet = new Set(ids);
+      setContacts((prev) => prev.filter((c) => !idSet.has(c.id)));
     }
-    for (const entry of directoryEntries) {
-      if (idSet.has(entry.id) && entry.gmail.trim()) {
-        const candidateId = emailToAccessId(entry.gmail);
-        if (allUserAccess.some((a) => a.accessId === candidateId)) {
-          matchingAccessIds.add(candidateId);
-        }
-      }
-    }
-    await cancelDirectoryEntriesInFirestore(ids, Array.from(matchingAccessIds));
-  };
-
-  const handleSaveAccess = async (params: {
-    entry: DirectoryEntry;
-    buttons: UserAccessButtons;
-    marksheetPermissions: MarksheetPermissions;
-  }) => {
-    if (!user) return;
-    await saveUserAccessToFirestore({
-      ...params,
-      uid: user.uid,
-    });
-  };
-
-  const handleDeleteAccess = async (accessId: string) => {
-    await deleteUserAccessFromFirestore(accessId);
   };
 
   const handleSaveMarksheet = async (params: {
@@ -775,18 +740,67 @@ export default function App() {
     className: StudentClassOption;
     marks: SubjectMarks;
   }) => {
-    if (!user) return;
-    await saveMarksheetToFirestore({
-      ...params,
-      uid: user.uid,
-    });
+    await saveMarksheetToFirestore(params);
   };
+
+  const handleAddQuizQuestion = async (params: QuizQuestionInput) => {
+    await addQuizQuestionToFirestore(params);
+    const items = await fetchQuizQuestions();
+    setQuizQuestions(items);
+  };
+
+  const handleUpdateQuizQuestion = async (
+    params: QuizQuestionInput & { id: string }
+  ) => {
+    await updateQuizQuestionInFirestore(params);
+    const items = await fetchQuizQuestions();
+    setQuizQuestions(items);
+  };
+
+  const handleDeleteQuizQuestion = async (id: string) => {
+    await deleteQuizQuestionFromFirestore(id);
+    setQuizQuestions((prev) => prev.filter((q) => q.id !== id));
+  };
+
+  const handleResetAllTodayPlays = async () => {
+    await resetTodayQuizLeaderboardFromFirestore(todayDateKey);
+  };
+
+  const handleResetSingleUserPlay = async (entryId: string) => {
+    await resetQuizLeaderboardEntryFromFirestore(entryId);
+  };
+
+  const handleSelectUser = (id: UserProfileSlotId) => {
+    setActiveUserId(id);
+    try {
+      window.localStorage.setItem(ACTIVE_USER_STORAGE_KEY, id);
+    } catch {
+      // Ignore storage write errors
+    }
+  };
+
+  const handleSaveUserProfile = async (params: {
+    id: UserProfileSlotId;
+    name: string;
+    roll: string;
+    className: ClassOption | '';
+    memberId: string;
+    mobile: string;
+    fatherName: string;
+    motherName: string;
+    photoDataUrl: string;
+  }) => {
+    await saveUserProfileToFirestore(params);
+  };
+
+  const activeUserProfile =
+    userProfiles.find((p) => p.id === activeUserId) ?? userProfiles[0];
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
       <div className="sticky top-0 z-40 w-full px-3 pt-3 sm:px-6 sm:pt-4 pointer-events-none">
         <header className="pointer-events-auto max-w-5xl mx-auto bg-white border border-slate-200/90 rounded-2xl shadow-[0_10px_28px_-6px_rgba(15,23,42,0.14),0_4px_10px_-2px_rgba(15,23,42,0.06)]">
-          <div className="px-3 sm:px-5 h-16 sm:h-[72px] grid grid-cols-[44px_1fr_44px] items-center gap-2 sm:gap-4">
+          <div className="px-3 sm:px-5 h-16 sm:h-[72px] grid grid-cols-[44px_1fr_auto] items-center gap-2 sm:gap-4">
             <button
               type="button"
               onClick={handleHeaderLeftClick}
@@ -809,211 +823,256 @@ export default function App() {
             </span>
 
             <div
-              className="relative justify-self-end shrink-0"
+              className="relative justify-self-end shrink-0 min-w-[44px] flex justify-end"
               ref={menuContainerRef}
             >
-              {isAdmin ? (
-                <>
+              <button
+                type="button"
+                onClick={() => setMenuOpen((prev) => !prev)}
+                aria-expanded={menuOpen}
+                aria-haspopup="menu"
+                aria-label="মেনু"
+                className="flex items-center justify-center w-11 h-11 rounded-xl text-slate-700 hover:text-slate-900 hover:bg-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
+              >
+                {menuOpen ? (
+                  <X className="w-6 h-6" aria-hidden="true" />
+                ) : (
+                  <Menu className="w-6 h-6" aria-hidden="true" />
+                )}
+              </button>
+
+              {menuOpen && (
+                <div
+                  role="menu"
+                  aria-label="প্রধান মেনু"
+                  className="absolute right-0 mt-3 w-48 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-50"
+                >
                   <button
                     type="button"
-                    onClick={() => setMenuOpen((prev) => !prev)}
-                    aria-expanded={menuOpen}
-                    aria-haspopup="menu"
-                    aria-label="মেনু"
-                    className="flex items-center justify-center w-11 h-11 rounded-xl text-slate-700 hover:text-slate-900 hover:bg-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
+                    role="menuitem"
+                    onClick={() => navigateTo('admin')}
+                    className={`w-full text-left px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      activePage === 'admin'
+                        ? 'bg-slate-100 text-slate-900 font-semibold'
+                        : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+                    }`}
                   >
-                    {menuOpen ? (
-                      <X className="w-6 h-6" aria-hidden="true" />
-                    ) : (
-                      <Menu className="w-6 h-6" aria-hidden="true" />
-                    )}
+                    এডমিন
                   </button>
-
-                  {menuOpen && (
-                    <div
-                      role="menu"
-                      aria-label="প্রধান মেনু"
-                      className="absolute right-0 mt-3 w-48 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-50"
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => navigateTo('student')}
+                    className={`w-full text-left px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      activePage === 'student'
+                        ? 'bg-slate-100 text-slate-900 font-semibold'
+                        : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+                    }`}
+                  >
+                    শিক্ষার্থী
+                  </button>
+                  <div className="my-1 border-t border-slate-100" />
+                  {authSession ? (
+                    <>
+                      <div className="px-4 py-1.5 text-[11px] text-slate-500 tabular-nums truncate">
+                        {authSession.user.phoneE164.startsWith('+880')
+                          ? authSession.user.phoneE164.slice(3)
+                          : authSession.user.phoneE164}
+                      </div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleLogout}
+                        className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        লগআউট
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        pendingAuthActionRef.current = null;
+                        setAuthModalReason('');
+                        setAuthModalOpen(true);
+                      }}
+                      className="w-full text-left px-4 py-2.5 text-sm font-semibold text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer whitespace-nowrap"
                     >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => navigateTo('admin')}
-                        className={`w-full text-left px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                          activePage === 'admin'
-                            ? 'bg-slate-100 text-slate-900 font-semibold'
-                            : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
-                        }`}
-                      >
-                        এডমিন
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => navigateTo('student')}
-                        className={`w-full text-left px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                          activePage === 'student'
-                            ? 'bg-slate-100 text-slate-900 font-semibold'
-                            : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
-                        }`}
-                      >
-                        শিক্ষার্থী
-                      </button>
-                    </div>
+                      লগইন
+                    </button>
                   )}
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void handleSignOut()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[42px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>লগআউট</span>
-                </button>
+                </div>
               )}
             </div>
           </div>
         </header>
       </div>
 
-      <main className="flex-1 w-full flex flex-col">
-        {isBootstrapping ? (
-          <section className="w-full max-w-4xl mx-auto px-4 sm:px-6 py-16 flex items-center justify-center">
-            <p className="text-sm font-medium text-slate-500">লোড হচ্ছে...</p>
-          </section>
-        ) : showLoginView ? (
-          <LoginFlowPage
-            authReady={authReady}
-            user={user}
-            isAdmin={isAdmin}
-            authError={authError}
-            directoryIndex={directoryIndex}
-            contacts={contacts}
-            selectedClass={loginSelectedClass}
-            onSelectClass={setLoginSelectedClass}
-            onSignIn={handleSignIn}
-            onSignOut={handleSignOut}
-            onClaimId={handleClaimStudentId}
-            phoneVerified={phoneVerified}
-            onPhoneVerified={async () => {
-              if (!user?.phoneNumber || !user.email) {
-                throw new Error('Google account-এর তথ্য পাওয়া যায়নি।');
-              }
-              await createStudentProfileFromPhone(
-                user.uid,
-                user.email,
-                user.phoneNumber
-              );
-              setPhoneVerified(true);
-            }}
-            onGoHome={() => navigateTo('student')}
+      <main
+        className={`flex-1 w-full flex flex-col ${
+          pageSlideDir === 'right'
+            ? 'animate-page-from-right'
+            : pageSlideDir === 'left'
+              ? 'animate-page-from-left'
+              : ''
+        }`}
+      >
+        {activePage === 'student' && (
+          <StudentPanel
+            images={galleryImages}
+            profiles={userProfiles}
+            activeUserId={activeUserId}
+            showCountdownBanner={showCountdownBanner}
+            onSelectUser={handleSelectUser}
+            onOpenContact={() => openContactFrom('student')}
+            onOpenQuiz={() => navigateTo('student-quiz')}
+            onOpenPosts={() => navigateTo('student-posts')}
+            onOpenSettings={() => navigateTo('student-settings')}
           />
-        ) : (
-          <>
-            {activePage === 'student' && (
-              <StudentPanel
-                images={galleryImages}
-                user={user}
-                isAdmin={isAdmin}
-                ownAccess={ownAccess}
-                studentProfile={studentProfile}
-                claimedEntry={claimedDirectoryEntry}
-                authError={authError}
-                onSignOut={handleSignOut}
-                onVerifyOtp={handleVerifyOtp}
-                onChangeStudentId={() => navigateTo('login')}
-                onOpenContact={() => openContactFrom('student')}
-                onOpenDelegatedPage={openDelegatedPage}
-              />
-            )}
-            {activePage === 'delegated-students' &&
-              ownAccess?.buttons.addStudent && (
-                <StudentDirectoryManager
-                  entries={directoryEntries}
-                  onAddEntry={handleAddDirectoryEntry}
-                  onUpdateEntry={handleUpdateDirectoryEntry}
-                  onApproveEntries={handleApproveDirectoryEntries}
-                  onCancelEntries={handleCancelDirectoryEntries}
-                  canManageAccess={false}
-                />
-              )}
-            {activePage === 'delegated-upload' &&
-              ownAccess?.buttons.uploadImage && (
-                <GalleryUploadView
-                  images={galleryImages}
-                  onAddImages={handleAddImages}
-                  onRemoveImage={handleRemoveImage}
-                />
-              )}
-            {activePage === 'delegated-marksheet' &&
-              ownAccess?.buttons.marksheet && (
-                <MarksheetManager
-                  entries={directoryEntries}
-                  marksheets={marksheets}
-                  selectedClass={marksheetClass}
-                  onSelectClass={setMarksheetClass}
-                  selectedStudentId={marksheetStudentId}
-                  onSelectStudentId={setMarksheetStudentId}
-                  marksheetPermissions={ownAccess.marksheetPermissions}
-                  onSaveMarksheet={handleSaveMarksheet}
-                />
-              )}
-            {activePage === 'admin' && (
-              <AdminPanel
-                authReady={authReady}
-                user={user}
-                isAdmin={isAdmin}
-                authError={authError}
-                onSignIn={handleSignIn}
-                onSignOut={handleSignOut}
-                subPage={adminSubPage}
-                onChangeSubPage={setAdminSubPage}
-                images={galleryImages}
-                onAddImages={handleAddImages}
-                onRemoveImage={handleRemoveImage}
-                directoryEntries={directoryEntries}
-                onAddDirectoryEntry={handleAddDirectoryEntry}
-                onUpdateDirectoryEntry={handleUpdateDirectoryEntry}
-                onApproveDirectoryEntries={handleApproveDirectoryEntries}
-                onCancelDirectoryEntries={handleCancelDirectoryEntries}
-                userAccessList={allUserAccess}
-                onSaveAccess={handleSaveAccess}
-                onDeleteAccess={handleDeleteAccess}
-                marksheets={marksheets}
-                marksheetClass={marksheetClass}
-                onSelectMarksheetClass={setMarksheetClass}
-                marksheetStudentId={marksheetStudentId}
-                onSelectMarksheetStudentId={setMarksheetStudentId}
-                onSaveMarksheet={handleSaveMarksheet}
-                otpSettings={otpSettings}
-                onSaveOtp={handleSaveOtp}
-                onOpenStudentPanel={() => navigateTo('student')}
-                onOpenContact={() => openContactFrom('admin')}
-              />
-            )}
-            {activePage === 'contact' &&
-              (activeChatContact ? (
-                <ChatView
-                  contact={activeChatContact}
-                  user={user}
-                  isAdmin={isAdmin}
-                  authError={authError}
-                  onSignIn={handleSignIn}
-                  onError={setRuntimeError}
-                />
-              ) : (
-                <ContactPage
-                  contacts={contacts}
-                  userEmail={user?.email}
-                  isAdmin={isAdmin}
-                  onOpenChat={(contact) => setActiveChatContact(contact)}
-                />
-              ))}
-          </>
         )}
+        {activePage === 'student-quiz' && (
+          <div className="flex-1 w-full pb-24">
+            <QuizPlayView
+              key={activeUserProfile.id}
+              questions={quizQuestions}
+              activeUser={activeUserProfile}
+              profiles={userProfiles}
+              leaderboardEntries={quizLeaderboard}
+              todayDateKey={todayDateKey}
+              onSubmitLeaderboardScore={submitQuizLeaderboardScore}
+            />
+          </div>
+        )}
+        {activePage === 'student-posts' && (
+          <PhotoPostsView
+            posts={photoPosts}
+            videos={videoPosts}
+            activeUser={activeUserProfile}
+            profiles={userProfiles}
+            onCreatePost={createPhotoPostInFirestore}
+            onToggleLike={togglePhotoPostLikeInFirestore}
+            onSharePost={incrementPhotoPostShareInFirestore}
+            onDeletePost={deletePhotoPostFromFirestore}
+            onCreateVideo={createVideoPostInFirestore}
+            onToggleVideoLike={toggleVideoPostLikeInFirestore}
+            onShareVideo={incrementVideoPostShareInFirestore}
+            onDeleteVideo={deleteVideoPostFromFirestore}
+            onError={setRuntimeError}
+            activeTab={feedTab}
+            onChangeTab={setFeedTab}
+            photoUploadTrigger={photoUploadTrigger}
+            onFeedScroll={handleFeedScroll}
+            onOverlayChange={handleOverlayChange}
+          />
+        )}
+        {activePage === 'student-settings' && (
+          <div className="flex-1 w-full pb-24">
+            <UserSettingsView
+              profiles={userProfiles}
+              activeUserId={activeUserId}
+              onSelectUser={handleSelectUser}
+              onSaveProfile={handleSaveUserProfile}
+            />
+          </div>
+        )}
+        {activePage === 'admin' && (
+          <AdminPanel
+            subPage={adminSubPage}
+            onChangeSubPage={setAdminSubPage}
+            images={galleryImages}
+            onAddImages={handleAddImages}
+            onRemoveImage={handleRemoveImage}
+            activeUser={activeUserProfile}
+            photoPosts={photoPosts}
+            videoPosts={videoPosts}
+            onCreatePost={createPhotoPostInFirestore}
+            onDeletePost={deletePhotoPostFromFirestore}
+            onCreateVideo={createVideoPostInFirestore}
+            onDeleteVideo={deleteVideoPostFromFirestore}
+            directoryEntries={directoryEntries}
+            onAddDirectoryEntry={handleAddDirectoryEntry}
+            onUpdateDirectoryEntry={handleUpdateDirectoryEntry}
+            onApproveDirectoryEntries={handleApproveDirectoryEntries}
+            onCancelDirectoryEntries={handleCancelDirectoryEntries}
+            marksheets={marksheets}
+            marksheetClass={marksheetClass}
+            onSelectMarksheetClass={setMarksheetClass}
+            marksheetStudentId={marksheetStudentId}
+            onSelectMarksheetStudentId={setMarksheetStudentId}
+            onSaveMarksheet={handleSaveMarksheet}
+            quizQuestions={quizQuestions}
+            todayLeaderboardEntries={quizLeaderboard}
+            todayDateKey={todayDateKey}
+            onAddQuizQuestion={handleAddQuizQuestion}
+            onUpdateQuizQuestion={handleUpdateQuizQuestion}
+            onDeleteQuizQuestion={handleDeleteQuizQuestion}
+            onResetAllTodayPlays={handleResetAllTodayPlays}
+            onResetSingleUserPlay={handleResetSingleUserPlay}
+            onOpenStudentPanel={() => navigateTo('student')}
+            onOpenContact={() => openContactFrom('admin')}
+            onOpenVoiceTool={() => setVoiceToolOpen(true)}
+            showCountdownBanner={showCountdownBanner}
+            onToggleCountdownBanner={toggleCountdownBanner}
+          />
+        )}
+        {activePage === 'contact' &&
+          (activeChatContact ? (
+            <ChatView
+              key={`${activeChatContact.id}-${activeUserProfile.id}-${contactReturnTo}`}
+              contact={activeChatContact}
+              isAdmin={contactReturnTo === 'admin'}
+              activeUser={activeUserProfile}
+              onError={setRuntimeError}
+            />
+          ) : (
+            <ContactPage
+              contacts={contacts}
+              onOpenChat={(contact) =>
+                requireAuth('মেসেজ পাঠাতে', () => setActiveChatContact(contact))
+              }
+            />
+          ))}
       </main>
+      {(activePage === 'student' ||
+        activePage === 'student-quiz' ||
+        activePage === 'student-posts' ||
+        activePage === 'student-settings') && (
+        <FloatingBottomNav
+          activeKey={
+            activePage === 'student-posts'
+              ? ((feedTab === 'videos' ? 'videos' : 'posts') as BottomNavKey)
+              : activePage === 'student-settings'
+                ? 'profile'
+                : null
+          }
+          activeUser={activeUserProfile}
+          isDarkTheme={activePage === 'student-posts' && feedTab === 'videos'}
+          forceHidden={isFeedOverlayOpen}
+          resetToken={`${activePage}-${feedTab}`}
+          scrollSignal={scrollSignal}
+          onSelectPosts={handleOpenPostsTab}
+          onSelectVideos={handleOpenVideosTab}
+          onSelectUpload={handleOpenPhotoUpload}
+          onSelectProfile={handleOpenProfilePage}
+        />
+      )}
       <OfflineIndicator />
+      <TempVoiceNumberTool
+        isOpen={voiceToolOpen}
+        onClose={() => setVoiceToolOpen(false)}
+      />
+      <PhoneAuthModal
+        isOpen={authModalOpen}
+        reasonLabel={authModalReason}
+        onClose={() => {
+          setAuthModalOpen(false);
+          pendingAuthActionRef.current = null;
+          setAuthModalReason('');
+        }}
+        onSuccess={handleAuthSuccess}
+      />
     </div>
   );
 }

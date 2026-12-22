@@ -131,7 +131,11 @@ export default function MarksheetManager({
       return [];
     }
     return entries
-      .filter((entry) => entry.className === activeClass)
+      .filter(
+        (entry) =>
+          entry.className === activeClass &&
+          !(!entry.approved && entry.status === 'applied')
+      )
       .sort(compareDirectoryEntriesById);
   }, [entries, activeClass, isRestrictedMode, allowedClasses]);
 

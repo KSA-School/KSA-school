@@ -3,7 +3,7 @@ import {
   Camera,
   Check,
   ClipboardList,
-  KeyRound,
+  Inbox,
   Pencil,
   Plus,
   Trash2,
@@ -13,16 +13,12 @@ import {
   CLASS_OPTIONS,
   type ClassOption,
   type DirectoryEntry,
-  type MarksheetPermissions,
-  type UserAccess,
-  type UserAccessButtons,
 } from '../types/directory';
-import { compareDirectoryEntriesById } from '../utils/bengali';
+import { compareDirectoryEntriesById, toBengaliDigits } from '../utils/bengali';
 import { compressAvatarImage } from '../utils/chatMedia';
-import AccessManagerView from './AccessManagerView';
 
 type ClassFilter = 'সব' | ClassOption;
-type StatusSection = 'pending' | 'approved';
+type StatusSection = 'pending' | 'applied' | 'approved';
 
 interface StudentDirectoryManagerProps {
   entries: DirectoryEntry[];
@@ -32,14 +28,6 @@ interface StudentDirectoryManagerProps {
   onUpdateEntry: (entry: DirectoryEntry) => Promise<void>;
   onApproveEntries: (entries: DirectoryEntry[]) => Promise<void>;
   onCancelEntries: (ids: string[]) => Promise<void>;
-  canManageAccess?: boolean;
-  userAccessList?: UserAccess[];
-  onSaveAccess?: (params: {
-    entry: DirectoryEntry;
-    buttons: UserAccessButtons;
-    marksheetPermissions: MarksheetPermissions;
-  }) => Promise<void>;
-  onDeleteAccess?: (accessId: string) => Promise<void>;
 }
 
 function getInitial(name: string): string {
@@ -53,10 +41,6 @@ export default function StudentDirectoryManager({
   onUpdateEntry,
   onApproveEntries,
   onCancelEntries,
-  canManageAccess = false,
-  userAccessList = [],
-  onSaveAccess,
-  onDeleteAccess,
 }: StudentDirectoryManagerProps) {
   const [statusSection, setStatusSection] = useState<StatusSection>('pending');
   const [selectedClass, setSelectedClass] = useState<ClassFilter>('সব');
@@ -76,15 +60,19 @@ export default function StudentDirectoryManager({
 
   const [isBusy, setIsBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [accessView, setAccessView] = useState<{
-    mode: 'list' | 'edit';
-    entry: DirectoryEntry | null;
-  } | null>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
 
-  const sectionEntries = entries.filter((item) =>
-    statusSection === 'approved' ? item.approved : !item.approved
-  );
+  const appliedCount = entries.filter(
+    (item) => !item.approved && item.status === 'applied'
+  ).length;
+
+  const sectionEntries = entries.filter((item) => {
+    if (statusSection === 'approved') return item.approved;
+    if (statusSection === 'applied') {
+      return !item.approved && item.status === 'applied';
+    }
+    return !item.approved && item.status !== 'applied';
+  });
 
   const filteredEntries = (
     selectedClass === 'সব'
@@ -127,7 +115,7 @@ export default function StudentDirectoryManager({
       return;
     }
     if (selectedVisible.length > 1) {
-      setNotice('একসাথে শুধুমাত্র একটি আইডি এডিট করা যাবে।');
+      setNotice('একসাথে শুধাত্র একটি আইডি এডিট করা যাবে।');
       return;
     }
 
@@ -157,21 +145,10 @@ export default function StudentDirectoryManager({
       return;
     }
 
-    const compactMobile = mobile.replace(/[\s()-]/g, '');
-    const normalizedMobile =
-      compactMobile.startsWith('01') && compactMobile.length === 11
-        ? `+880${compactMobile.slice(1)}`
-        : compactMobile;
-    const phoneId = normalizedMobile.replace(/\D/g, '');
-    if (false) {
-      setNotice('সঠিক মোবাইল নম্বর লিখুন।');
-      return;
-    }
-
     setIsBusy(true);
     setNotice(null);
     try {
-      const compressed = await compressAvatarImage(file, 256);
+      const compressed = await compressAvatarImage(file, 192);
       setPhotoDataUrl(compressed);
     } catch (err) {
       setNotice(
@@ -183,12 +160,13 @@ export default function StudentDirectoryManager({
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    const compactMobile = mobile.replace(/[\s()-]/g, '');
-    const normalizedMobile = compactMobile.startsWith('01') && compactMobile.length === 11
-      ? `+880${compactMobile.slice(1)}`
-      : compactMobile;
-    const phoneId = normalizedMobile.replace(/\D/g, '');
     event.preventDefault();
+    const compactMobile = mobile.replace(/[\s()-]/g, '');
+    const normalizedMobile =
+      compactMobile.startsWith('01') && compactMobile.length === 11
+        ? `+880${compactMobile.slice(1)}`
+        : compactMobile;
+    const phoneId = normalizedMobile.replace(/\D/g, '');
     if (!/^\+[1-9]\d{7,14}$/.test(normalizedMobile)) {
       setNotice('সঠিক মোবাইল নম্বর লিখুন।');
       return;
@@ -262,7 +240,6 @@ export default function StudentDirectoryManager({
       selectedIds.includes(item.id)
     );
 
-    // No ID selected -> switch to Approved section
     if (selectedVisible.length === 0) {
       setSelectedIds([]);
       setStatusSection('approved');
@@ -317,42 +294,11 @@ export default function StudentDirectoryManager({
     setNotice(null);
   };
 
-  const handleOpenAccess = () => {
-    if (!canManageAccess || !onSaveAccess || !onDeleteAccess) return;
-    const selectedVisible = filteredEntries.filter((item) =>
-      selectedIds.includes(item.id)
-    );
-    if (selectedVisible.length === 0) {
-      setNotice(null);
-      setAccessView({ mode: 'list', entry: null });
-      return;
-    }
-    if (selectedVisible.length > 1) {
-      setNotice('একসাথে শুধুমাত্র একটি আইডির এক্সেস নির্ধারণ করা যাবে।');
-      return;
-    }
-    const target = selectedVisible[0];
-    if (!target.gmail.trim()) {
-      setNotice('এক্সেস দিতে আগে এডিট করে এই আইডিতে জিমেইল যোগ করুন।');
-      return;
-    }
+  const handleSwitchToApplied = () => {
+    setSelectedIds([]);
+    setStatusSection('applied');
     setNotice(null);
-    setAccessView({ mode: 'edit', entry: target });
   };
-
-  if (accessView && canManageAccess && onSaveAccess && onDeleteAccess) {
-    return (
-      <AccessManagerView
-        mode={accessView.mode}
-        initialEntry={accessView.entry}
-        entries={entries}
-        userAccessList={userAccessList}
-        onSaveAccess={onSaveAccess}
-        onDeleteAccess={onDeleteAccess}
-        onClose={() => setAccessView(null)}
-      />
-    );
-  }
 
   return (
     <section
@@ -361,7 +307,11 @@ export default function StudentDirectoryManager({
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl sm:text-2xl font-semibold text-slate-900">
-          {statusSection === 'pending' ? 'পূরণকৃত তালিকা' : 'অনুমোদিত তালিকা'}
+          {statusSection === 'pending'
+            ? 'পূরণকৃত তালিকা'
+            : statusSection === 'applied'
+              ? 'আবেদনকৃত তালিকা'
+              : 'অনুমোদিত তালিকা'}
         </h1>
         {notice && (
           <p role="status" className="text-xs sm:text-sm font-medium text-slate-700">
@@ -370,7 +320,7 @@ export default function StudentDirectoryManager({
         )}
       </div>
 
-      {/* Top Action Row: অনুমোদন, বাতিল, পূরণকৃত, যোগ করুন, এডিট */}
+      {/* Top Action Row */}
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -410,6 +360,22 @@ export default function StudentDirectoryManager({
           পূরণকৃত
         </button>
 
+        {appliedCount > 0 && (
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={handleSwitchToApplied}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] rounded-xl text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 ${
+              statusSection === 'applied'
+                ? 'bg-slate-900 text-white'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            <Inbox className="w-4 h-4" aria-hidden="true" />
+            <span>আবেদনকৃত ({toBengaliDigits(appliedCount)})</span>
+          </button>
+        )}
+
         <button
           type="button"
           disabled={isBusy}
@@ -429,21 +395,9 @@ export default function StudentDirectoryManager({
           <Pencil className="w-4 h-4" aria-hidden="true" />
           এডিট
         </button>
-
-        {canManageAccess && (
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={handleOpenAccess}
-            className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 hover:text-slate-900 disabled:opacity-60 text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
-          >
-            <KeyRound className="w-4 h-4" aria-hidden="true" />
-            এক্সেস
-          </button>
-        )}
       </div>
 
-      {/* Add / Edit Form (shown when clicking যোগ করুন or এডিট) */}
+      {/* Add / Edit Form */}
       {showForm && (
         <form
           onSubmit={handleSubmit}
@@ -652,7 +606,7 @@ export default function StudentDirectoryManager({
         ))}
       </div>
 
-      {/* Long Horizontal Table (without per-row অনুমোদন / বাতিল) */}
+      {/* Table */}
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[920px] text-left border-collapse">

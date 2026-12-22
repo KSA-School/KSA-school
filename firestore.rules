@@ -14,90 +14,8 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
-    function hasVerifiedEmailToken() {
-      return isVerifiedUser() &&
-        'email' in request.auth.token &&
-        request.auth.token.email is string;
-    }
-
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
-    }
-
-    function isAdmin() {
-      return isVerifiedUser() && (
-        request.auth.token.email == 'h2097909@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
-    }
-
-    function callerEmail() {
-      return request.auth.token.email.lower();
-    }
-
-    function callerAccessId() {
-      return callerEmail().replace('[^a-z0-9_-]', '_');
-    }
-
-    function hasUserAccessDoc() {
-      return hasVerifiedEmailToken() &&
-        exists(/databases/$(database)/documents/userAccess/$(callerAccessId())) &&
-        get(/databases/$(database)/documents/userAccess/$(callerAccessId())).data.email == callerEmail();
-    }
-
-    function getUserAccessData() {
-      return get(/databases/$(database)/documents/userAccess/$(callerAccessId())).data;
-    }
-
-    function hasButtonAccess(btnKey) {
-      return hasUserAccessDoc() &&
-        getUserAccessData().buttons[btnKey] == true;
-    }
-
-    function hasMarksheetSubjectAccess(cls, subj) {
-      return hasButtonAccess('marksheet') &&
-        cls in getUserAccessData().marksheetPermissions &&
-        subj in getUserAccessData().marksheetPermissions[cls];
-    }
-
-    function canCreateSubjectMark(cls, subj, newMarks) {
-      return hasMarksheetSubjectAccess(cls, subj) || newMarks[subj] == -1;
-    }
-
-    function canCreateAllMarks(cls, newMarks) {
-      return canCreateSubjectMark(cls, 'bangla', newMarks) &&
-        canCreateSubjectMark(cls, 'english', newMarks) &&
-        canCreateSubjectMark(cls, 'math', newMarks) &&
-        canCreateSubjectMark(cls, 'social', newMarks) &&
-        canCreateSubjectMark(cls, 'science', newMarks) &&
-        canCreateSubjectMark(cls, 'religion', newMarks) &&
-        canCreateSubjectMark(cls, 'grammarBn', newMarks) &&
-        canCreateSubjectMark(cls, 'grammarEn', newMarks) &&
-        canCreateSubjectMark(cls, 'drawing', newMarks);
-    }
-
-    function canUpdateSubjectMark(cls, subj, newMarks, oldMarks) {
-      return hasMarksheetSubjectAccess(cls, subj) || newMarks[subj] == oldMarks[subj];
-    }
-
-    function canUpdateAllMarks(cls, newMarks, oldMarks) {
-      return canUpdateSubjectMark(cls, 'bangla', newMarks, oldMarks) &&
-        canUpdateSubjectMark(cls, 'english', newMarks, oldMarks) &&
-        canUpdateSubjectMark(cls, 'math', newMarks, oldMarks) &&
-        canUpdateSubjectMark(cls, 'social', newMarks, oldMarks) &&
-        canUpdateSubjectMark(cls, 'science', newMarks, oldMarks) &&
-        canUpdateSubjectMark(cls, 'religion', newMarks, oldMarks) &&
-        canUpdateSubjectMark(cls, 'grammarBn', newMarks, oldMarks) &&
-        canUpdateSubjectMark(cls, 'grammarEn', newMarks, oldMarks) &&
-        canUpdateSubjectMark(cls, 'drawing', newMarks, oldMarks);
     }
 
     function isValidClassName(cls) {
@@ -154,67 +72,6 @@ service cloud.firestore {
         data.total is number && data.total >= 0 && data.total <= 9000 &&
         data.hasMarks is bool &&
         isValidId(data.updatedBy) &&
-        data.updatedBy == request.auth.uid &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidClassSubjects(perms, cls) {
-      return !(cls in perms) || (
-        perms[cls] is list &&
-        perms[cls].size() <= 9 &&
-        perms[cls].hasOnly([
-          'bangla', 'english', 'math', 'social', 'science',
-          'religion', 'grammarBn', 'grammarEn', 'drawing'
-        ])
-      );
-    }
-
-    function isValidMarksheetPermissions(perms) {
-      return perms is map &&
-        perms.keys().hasOnly(['প্লে', 'নার্সারী', 'প্রথম', 'দ্বিতীয়', 'তৃতীয়', 'চতুর্থ', 'পঞ্চম']) &&
-        isValidClassSubjects(perms, 'প্লে') &&
-        isValidClassSubjects(perms, 'নার্সারী') &&
-        isValidClassSubjects(perms, 'প্রথম') &&
-        isValidClassSubjects(perms, 'দ্বিতীয়') &&
-        isValidClassSubjects(perms, 'তৃতীয়') &&
-        isValidClassSubjects(perms, 'চতুর্থ') &&
-        isValidClassSubjects(perms, 'পঞ্চম');
-    }
-
-    function isValidAccessButtons(buttons) {
-      return buttons is map &&
-        buttons.keys().hasAll(['addStudent', 'contact', 'uploadImage', 'marksheet']) &&
-        buttons.keys().hasOnly(['addStudent', 'contact', 'uploadImage', 'marksheet']) &&
-        buttons.addStudent is bool &&
-        buttons.contact is bool &&
-        buttons.uploadImage is bool &&
-        buttons.marksheet is bool;
-    }
-
-    function isValidUserAccess(data) {
-      return data.keys().hasAll([
-          'accessId', 'studentId', 'email', 'studentName', 'memberId',
-          'roll', 'className', 'buttons', 'marksheetPermissions',
-          'updatedBy', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'accessId', 'studentId', 'email', 'studentName', 'memberId',
-          'roll', 'className', 'photoDataUrl', 'buttons', 'marksheetPermissions',
-          'updatedBy', 'createdAt', 'updatedAt'
-        ]) &&
-        isValidId(data.accessId) &&
-        isValidId(data.studentId) &&
-        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
-        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 100 &&
-        data.memberId is string && data.memberId.size() <= 40 &&
-        data.roll is string && data.roll.size() <= 30 &&
-        isValidClassName(data.className) &&
-        (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 150000)) &&
-        isValidAccessButtons(data.buttons) &&
-        isValidMarksheetPermissions(data.marksheetPermissions) &&
-        isValidId(data.updatedBy) &&
-        data.updatedBy == request.auth.uid &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -224,7 +81,7 @@ service cloud.firestore {
         data.keys().hasOnly(['name', 'dataUrl', 'createdAt', 'uploadedBy', 'isPublic']) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 750000 &&
-        data.uploadedBy is string && data.uploadedBy == request.auth.uid &&
+        isValidId(data.uploadedBy) &&
         data.isPublic is bool && data.isPublic == true &&
         data.createdAt is timestamp;
     }
@@ -232,13 +89,13 @@ service cloud.firestore {
     function isValidDirectoryEntry(data) {
       return data.keys().hasAll([
           'name', 'roll', 'memberId', 'className',
-          'fatherName', 'motherName', 'mobile', 'gmail',
-          'approved', 'createdBy', 'createdAt', 'updatedAt'
+          'fatherName', 'motherName', 'mobile', 'mobileNormalized', 'gmail',
+          'approved', 'status', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
           'name', 'roll', 'memberId', 'className',
-          'fatherName', 'motherName', 'mobile', 'gmail',
-          'photoDataUrl', 'approved', 'createdBy', 'createdAt', 'updatedAt'
+          'fatherName', 'motherName', 'mobile', 'mobileNormalized', 'gmail',
+          'photoDataUrl', 'approved', 'status', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
         data.roll is string && data.roll.size() <= 30 &&
@@ -247,31 +104,14 @@ service cloud.firestore {
         data.fatherName is string && data.fatherName.size() <= 100 &&
         data.motherName is string && data.motherName.size() <= 100 &&
         data.mobile is string && data.mobile.size() <= 30 &&
+        data.mobileNormalized is string && data.mobileNormalized.size() <= 30 &&
         data.gmail is string && data.gmail.size() <= 120 &&
         (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 150000)) &&
         data.approved is bool &&
-        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.status is string && data.status.size() >= 1 && data.status.size() <= 20 &&
+        data.status in ['pending', 'applied', 'approved'] &&
+        isValidId(data.createdBy) &&
         data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidStudentDirectoryIndex(data) {
-      return data.keys().hasAll([
-          'name', 'roll', 'memberId', 'className',
-          'approved', 'isClaimed', 'isPublicIndex', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'name', 'roll', 'memberId', 'className', 'photoDataUrl',
-          'approved', 'isClaimed', 'isPublicIndex', 'updatedAt'
-        ]) &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
-        data.roll is string && data.roll.size() <= 30 &&
-        data.memberId is string && data.memberId.size() <= 40 &&
-        isValidClassName(data.className) &&
-        (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 150000)) &&
-        data.approved is bool &&
-        data.isClaimed is bool &&
-        data.isPublicIndex is bool && data.isPublicIndex == true &&
         data.updatedAt is timestamp;
     }
 
@@ -292,33 +132,6 @@ service cloud.firestore {
         data.gmail is string && data.gmail.size() <= 120 &&
         (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 150000)) &&
         data.isPublic is bool && data.isPublic == true &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidOtpSettings(data) {
-      return data.keys().hasAll(['otpCode', 'updatedBy', 'updatedAt']) &&
-        data.keys().hasOnly(['otpCode', 'updatedBy', 'updatedAt']) &&
-        data.otpCode is string && data.otpCode.size() >= 1 && data.otpCode.size() <= 20 &&
-        isValidId(data.updatedBy) &&
-        data.updatedBy == request.auth.uid &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidStudentProfile(data) {
-      return data.keys().hasAll([
-          'uid', 'studentId', 'email', 'otpVerified',
-          'submittedOtp', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'uid', 'studentId', 'email', 'otpVerified',
-          'submittedOtp', 'createdAt', 'updatedAt'
-        ]) &&
-        isValidId(data.uid) &&
-        isValidId(data.studentId) &&
-        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
-        data.otpVerified is bool &&
-        data.submittedOtp is string && data.submittedOtp.size() <= 20 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -368,71 +181,135 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
-    function isValidAdminUser(data) {
-      return data.keys().hasAll(['email', 'createdAt']) &&
-        data.keys().hasOnly(['email', 'createdAt']) &&
-        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
-        data.createdAt is timestamp;
+    function isValidQuizQuestion(data) {
+      return data.keys().hasAll([
+          'question', 'optionA', 'optionB', 'optionC', 'optionD',
+          'correctIndex', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'questionType', 'expectedAnswer', 'answerTiles',
+          'question', 'questionReadAloud', 'questionPronunciation', 'questionImage', 'questionAudio',
+          'optionA', 'optionAReadAloud', 'optionAPronunciation', 'optionAImage', 'optionAAudio',
+          'optionB', 'optionBReadAloud', 'optionBPronunciation', 'optionBImage', 'optionBAudio',
+          'optionC', 'optionCReadAloud', 'optionCPronunciation', 'optionCImage', 'optionCAudio',
+          'optionD', 'optionDReadAloud', 'optionDPronunciation', 'optionDImage', 'optionDAudio',
+          'correctIndex', 'createdAt', 'updatedAt'
+        ]) &&
+        (!('questionType' in data) || (data.questionType is string && data.questionType in ['mcq', 'text'])) &&
+        (!('expectedAnswer' in data) || (data.expectedAnswer is string && data.expectedAnswer.size() <= 200)) &&
+        (!('answerTiles' in data) || (data.answerTiles is list && data.answerTiles.size() <= 40 && (data.answerTiles.size() == 0 || (data.answerTiles[0] is string && data.answerTiles[0].size() <= 16)))) &&
+        data.question is string && data.question.size() <= 500 &&
+        (!('questionReadAloud' in data) || data.questionReadAloud is bool) &&
+        (!('questionPronunciation' in data) || (data.questionPronunciation is string && data.questionPronunciation.size() <= 300)) &&
+        (!('questionImage' in data) || (data.questionImage is string && data.questionImage.size() <= 160000)) &&
+        (!('questionAudio' in data) || (data.questionAudio is string && data.questionAudio.size() <= 110000)) &&
+        (data.question.size() >= 1 || ('questionImage' in data && data.questionImage.size() >= 20)) &&
+        data.optionA is string && data.optionA.size() <= 200 &&
+        (!('optionAReadAloud' in data) || data.optionAReadAloud is bool) &&
+        (!('optionAPronunciation' in data) || (data.optionAPronunciation is string && data.optionAPronunciation.size() <= 200)) &&
+        (!('optionAImage' in data) || (data.optionAImage is string && data.optionAImage.size() <= 110000)) &&
+        (!('optionAAudio' in data) || (data.optionAAudio is string && data.optionAAudio.size() <= 85000)) &&
+        data.optionB is string && data.optionB.size() <= 200 &&
+        (!('optionBReadAloud' in data) || data.optionBReadAloud is bool) &&
+        (!('optionBPronunciation' in data) || (data.optionBPronunciation is string && data.optionBPronunciation.size() <= 200)) &&
+        (!('optionBImage' in data) || (data.optionBImage is string && data.optionBImage.size() <= 110000)) &&
+        (!('optionBAudio' in data) || (data.optionBAudio is string && data.optionBAudio.size() <= 85000)) &&
+        data.optionC is string && data.optionC.size() <= 200 &&
+        (!('optionCReadAloud' in data) || data.optionCReadAloud is bool) &&
+        (!('optionCPronunciation' in data) || (data.optionCPronunciation is string && data.optionCPronunciation.size() <= 200)) &&
+        (!('optionCImage' in data) || (data.optionCImage is string && data.optionCImage.size() <= 110000)) &&
+        (!('optionCAudio' in data) || (data.optionCAudio is string && data.optionCAudio.size() <= 85000)) &&
+        data.optionD is string && data.optionD.size() <= 200 &&
+        (!('optionDReadAloud' in data) || data.optionDReadAloud is bool) &&
+        (!('optionDPronunciation' in data) || (data.optionDPronunciation is string && data.optionDPronunciation.size() <= 200)) &&
+        (!('optionDImage' in data) || (data.optionDImage is string && data.optionDImage.size() <= 110000)) &&
+        (!('optionDAudio' in data) || (data.optionDAudio is string && data.optionDAudio.size() <= 85000)) &&
+        (
+          ('questionType' in data && data.questionType == 'text' && 'expectedAnswer' in data && data.expectedAnswer.size() >= 1) ||
+          (
+            (!('questionType' in data) || data.questionType == 'mcq') &&
+            (data.optionA.size() >= 1 || ('optionAImage' in data && data.optionAImage.size() >= 20)) &&
+            (data.optionB.size() >= 1 || ('optionBImage' in data && data.optionBImage.size() >= 20)) &&
+            (data.optionC.size() >= 1 || ('optionCImage' in data && data.optionCImage.size() >= 20)) &&
+            (data.optionD.size() >= 1 || ('optionDImage' in data && data.optionDImage.size() >= 20))
+          )
+        ) &&
+        data.correctIndex is number && data.correctIndex in [0, 1, 2, 3] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
-    function isConversationParticipant(cid) {
-      return isVerifiedUser() &&
-        get(/databases/$(database)/documents/conversations/$(cid)).data.participantUid == request.auth.uid;
+    function isValidProfileSlotId(profileId) {
+      return profileId in ['user-1', 'user-2', 'user-3', 'user-4', 'user-5'];
     }
 
-    function isDirectoryOwnerByEmail(entryId) {
-      return hasVerifiedEmailToken() &&
-        exists(/databases/$(database)/documents/directoryEntries/$(entryId)) &&
-        get(/databases/$(database)/documents/directoryEntries/$(entryId)).data.gmail.lower() == callerEmail();
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'slotNumber', 'name', 'roll', 'className', 'memberId',
+          'mobile', 'fatherName', 'motherName', 'photoDataUrl',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'slotNumber', 'name', 'roll', 'className', 'memberId',
+          'mobile', 'fatherName', 'motherName', 'photoDataUrl',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.slotNumber is number && data.slotNumber in [1, 2, 3, 4, 5] &&
+        data.name is string && data.name.size() <= 100 &&
+        data.roll is string && data.roll.size() <= 30 &&
+        (data.className == '' || isValidClassName(data.className)) &&
+        data.memberId is string && data.memberId.size() <= 40 &&
+        data.mobile is string && data.mobile.size() <= 30 &&
+        data.fatherName is string && data.fatherName.size() <= 100 &&
+        data.motherName is string && data.motherName.size() <= 100 &&
+        data.photoDataUrl is string && data.photoDataUrl.size() <= 150000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
-    function isDirectoryOwnerByPhone(entryId) {
-      return isVerifiedUser() &&
-        'phone_number' in request.auth.token &&
-        request.auth.token.phone_number is string &&
-        exists(/databases/$(database)/documents/directoryEntries/$(entryId)) &&
-        get(/databases/$(database)/documents/directoryEntries/$(entryId)).data.mobile == request.auth.token.phone_number;
-    }
-
-    function isMatchingDirectoryContact(contactId, data) {
-      let dir = get(/databases/$(database)/documents/directoryEntries/$(contactId)).data;
-      return dir.gmail.lower() == callerEmail() &&
-        dir.approved == true &&
-        data.name == dir.name &&
-        data.roll == dir.roll &&
-        data.memberId == dir.memberId &&
-        data.className == dir.className &&
-        data.mobile == dir.mobile &&
-        data.gmail.lower() == callerEmail();
+    function isValidQuizLeaderboardEntry(data) {
+      return data.keys().hasAll([
+          'dateKey', 'userId', 'userName', 'userRoll', 'className',
+          'score', 'totalTimeMs', 'correctCount', 'wrongCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'dateKey', 'userId', 'userName', 'userRoll', 'className',
+          'score', 'totalTimeMs', 'correctCount', 'wrongCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        isValidProfileSlotId(data.userId) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100 &&
+        data.userRoll is string && data.userRoll.size() <= 30 &&
+        (data.className == '' || isValidClassName(data.className)) &&
+        data.score is number && data.score >= -5000 && data.score <= 10000 &&
+        data.totalTimeMs is number && data.totalTimeMs >= 0 && data.totalTimeMs <= 36000000 &&
+        data.correctCount is number && data.correctCount >= 0 && data.correctCount <= 500 &&
+        data.wrongCount is number && data.wrongCount >= 0 && data.wrongCount <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     match /galleryImages/{imageId} {
       allow get: if isValidId(imageId) && (resource == null || existing().isPublic == true);
       allow list: if existing().isPublic == true;
-      allow create: if (isAdmin() || hasButtonAccess('uploadImage')) &&
-        isValidId(imageId) &&
+      allow create: if isValidId(imageId) &&
         isValidGalleryImage(incoming()) &&
         incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if (isAdmin() || hasButtonAccess('uploadImage')) && isValidId(imageId);
+      allow delete: if isValidId(imageId);
     }
 
     match /directoryEntries/{entryId} {
-      allow get: if isValidId(entryId) && (
-        isAdmin() ||
-        hasButtonAccess('addStudent') ||
-        hasButtonAccess('marksheet') ||
-        (hasVerifiedEmailToken() && (resource == null || existing().gmail.lower() == callerEmail())) ||
-        isDirectoryOwnerByPhone(entryId)
-      );
-      allow list: if isAdmin() || hasButtonAccess('addStudent') || hasButtonAccess('marksheet');
-      allow create: if (isAdmin() || hasButtonAccess('addStudent')) &&
-        isValidId(entryId) &&
+      allow get: if isValidId(entryId);
+      allow list: if request.query.limit != null && request.query.limit <= 200;
+      allow create: if isValidId(entryId) &&
         isValidDirectoryEntry(incoming()) &&
-        incoming().createdBy == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        incoming().approved == false;
+        incoming().approved == false &&
+        incoming().status == 'pending';
       allow update: if isValidId(entryId) &&
         isValidDirectoryEntry(incoming()) &&
         incoming().createdBy == existing().createdBy &&
@@ -440,55 +317,24 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           (
-            (isAdmin() || hasButtonAccess('addStudent')) &&
-            (
-              (
-                incoming().approved == true &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['approved', 'updatedAt']) &&
-                existsAfter(/databases/$(database)/documents/contacts/$(entryId))
-              ) ||
-              (
-                incoming().approved == existing().approved &&
-                incoming().diff(existing()).affectedKeys().hasOnly([
-                  'name', 'roll', 'memberId', 'className',
-                  'fatherName', 'motherName', 'mobile', 'gmail', 'photoDataUrl', 'updatedAt'
-                ])
-              )
-            )
+            incoming().approved == true &&
+            incoming().status == 'approved' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'approved', 'status', 'mobileNormalized', 'updatedAt'
+            ]) &&
+            existsAfter(/databases/$(database)/documents/contacts/$(entryId))
           ) ||
           (
-            hasVerifiedEmailToken() &&
-            (existing().gmail == '' || existing().gmail.lower() == callerEmail()) &&
-            incoming().gmail.lower() == callerEmail() &&
-            incoming().approved == true &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['gmail', 'approved', 'updatedAt'])
+            incoming().approved == existing().approved &&
+            incoming().status == (('status' in existing()) ? existing().status : (existing().approved == true ? 'approved' : 'pending')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'roll', 'memberId', 'className',
+              'fatherName', 'motherName', 'mobile', 'mobileNormalized', 'gmail',
+              'photoDataUrl', 'status', 'updatedAt'
+            ])
           )
         );
-      allow delete: if (isAdmin() || hasButtonAccess('addStudent')) && isValidId(entryId);
-    }
-
-    match /studentDirectoryIndex/{entryId} {
-      allow get: if isValidId(entryId) && isVerifiedUser() && (resource == null || existing().isPublicIndex == true);
-      allow list: if isVerifiedUser() && existing().isPublicIndex == true;
-      allow create: if (isAdmin() || hasButtonAccess('addStudent')) &&
-        isValidId(entryId) &&
-        isValidStudentDirectoryIndex(incoming()) &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(entryId) &&
-        isValidStudentDirectoryIndex(incoming()) &&
-        incoming().updatedAt == request.time &&
-        (
-          isAdmin() ||
-          hasButtonAccess('addStudent') ||
-          (
-            hasVerifiedEmailToken() &&
-            incoming().approved == true &&
-            incoming().isClaimed == true &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['approved', 'isClaimed', 'updatedAt']) &&
-            isDirectoryOwnerByEmail(entryId)
-          )
-        );
-      allow delete: if (isAdmin() || hasButtonAccess('addStudent')) && isValidId(entryId);
+      allow delete: if isValidId(entryId);
     }
 
     match /contacts/{contactId} {
@@ -498,97 +344,59 @@ service cloud.firestore {
         isValidContactEntry(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        (
-          (
-            (isAdmin() || hasButtonAccess('addStudent')) &&
-            existsAfter(/databases/$(database)/documents/directoryEntries/$(contactId))
-          ) ||
-          (
-            hasVerifiedEmailToken() &&
-            exists(/databases/$(database)/documents/directoryEntries/$(contactId)) &&
-            isMatchingDirectoryContact(contactId, incoming())
-          )
-        );
+        existsAfter(/databases/$(database)/documents/directoryEntries/$(contactId));
       allow update: if isValidId(contactId) &&
         isValidContactEntry(incoming()) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        (
-          (
-            (isAdmin() || hasButtonAccess('addStudent')) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'roll', 'memberId', 'className', 'mobile', 'gmail', 'photoDataUrl', 'updatedAt'
-            ])
-          ) ||
-          (
-            hasVerifiedEmailToken() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['gmail', 'updatedAt']) &&
-            incoming().gmail.lower() == callerEmail() &&
-            isDirectoryOwnerByEmail(contactId)
-          )
-        );
-      allow delete: if (isAdmin() || hasButtonAccess('addStudent')) && isValidId(contactId);
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'roll', 'memberId', 'className', 'mobile', 'gmail', 'photoDataUrl', 'updatedAt'
+        ]);
+      allow delete: if isValidId(contactId);
     }
 
     match /conversations/{conversationId} {
-      allow get: if isValidId(conversationId) &&
-        (isAdmin() || (isVerifiedUser() && (resource == null || existing().participantUid == request.auth.uid)));
-      allow list: if isAdmin() || (isVerifiedUser() && existing().participantUid == request.auth.uid);
-      allow create: if isVerifiedUser() &&
-        isValidId(conversationId) &&
+      allow get: if isValidId(conversationId);
+      allow list: if request.query.limit != null && request.query.limit <= 50;
+      allow create: if isValidId(conversationId) &&
         isValidConversation(incoming()) &&
-        incoming().participantUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (incoming().contactId == 'admin-master-contact' || exists(/databases/$(database)/documents/contacts/$(incoming().contactId)));
-      allow update: if isVerifiedUser() &&
-        isValidId(conversationId) &&
-        (isAdmin() || existing().participantUid == request.auth.uid) &&
+      allow update: if isValidId(conversationId) &&
         isValidConversation(incoming()) &&
         incoming().contactId == existing().contactId &&
         incoming().participantUid == existing().participantUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagePreview', 'updatedAt']);
-      allow delete: if isAdmin() && isValidId(conversationId);
+      allow delete: if isValidId(conversationId);
 
       match /messages/{messageId} {
         allow get: if isValidId(conversationId) &&
           isValidId(messageId) &&
-          (isAdmin() || isConversationParticipant(conversationId));
+          exists(/databases/$(database)/documents/conversations/$(conversationId));
         allow list: if isValidId(conversationId) &&
-          (isAdmin() || isConversationParticipant(conversationId));
-        allow create: if isVerifiedUser() &&
-          isValidId(conversationId) &&
+          exists(/databases/$(database)/documents/conversations/$(conversationId));
+        allow create: if isValidId(conversationId) &&
           isValidId(messageId) &&
-          (isAdmin() || isConversationParticipant(conversationId)) &&
           isValidChatMessage(incoming()) &&
-          incoming().senderUid == request.auth.uid &&
-          (incoming().senderRole == 'user' || isAdmin()) &&
           incoming().createdAt == request.time &&
           exists(/databases/$(database)/documents/conversations/$(conversationId));
         allow update: if false;
-        allow delete: if isAdmin() && isValidId(conversationId) && isValidId(messageId);
+        allow delete: if isValidId(conversationId) && isValidId(messageId);
       }
     }
 
     match /marksheets/{studentId} {
-      allow get: if (isAdmin() || hasButtonAccess('marksheet')) && isValidId(studentId);
-      allow list: if isAdmin() || hasButtonAccess('marksheet');
+      allow get: if isValidId(studentId);
+      allow list: if request.query.limit != null && request.query.limit <= 200;
       allow create: if isValidId(studentId) &&
         isValidMarksheet(incoming()) &&
         incoming().studentId == studentId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        exists(/databases/$(database)/documents/directoryEntries/$(studentId)) &&
-        (
-          isAdmin() ||
-          (
-            hasButtonAccess('marksheet') &&
-            incoming().className in getUserAccessData().marksheetPermissions &&
-            canCreateAllMarks(incoming().className, incoming().marks)
-          )
-        );
+        exists(/databases/$(database)/documents/directoryEntries/$(studentId));
       allow update: if isValidId(studentId) &&
         isValidMarksheet(incoming()) &&
         incoming().studentId == existing().studentId &&
@@ -596,128 +404,272 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'className', 'marks', 'total', 'hasMarks', 'updatedBy', 'updatedAt'
-        ]) &&
-        (
-          isAdmin() ||
-          (
-            hasButtonAccess('marksheet') &&
-            incoming().className == existing().className &&
-            incoming().className in getUserAccessData().marksheetPermissions &&
-            canUpdateAllMarks(incoming().className, incoming().marks, existing().marks)
-          )
-        );
-      allow delete: if (isAdmin() || hasButtonAccess('addStudent')) && isValidId(studentId);
+        ]);
+      allow delete: if isValidId(studentId);
     }
 
-    match /userAccess/{accessId} {
-      allow get: if isValidId(accessId) && (
-        isAdmin() ||
-        (hasVerifiedEmailToken() && (resource == null || existing().email == callerEmail()))
-      );
-      allow list: if isAdmin() || (
-        hasVerifiedEmailToken() && existing().email == callerEmail()
-      );
-      allow create: if isAdmin() &&
-        isValidId(accessId) &&
-        isValidUserAccess(incoming()) &&
-        incoming().accessId == accessId &&
+    match /quizQuestions/{questionId} {
+      allow get: if isValidId(questionId);
+      allow list: if request.query.limit != null && request.query.limit <= 100;
+      allow create: if isValidId(questionId) &&
+        isValidQuizQuestion(incoming()) &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        exists(/databases/$(database)/documents/directoryEntries/$(incoming().studentId));
-      allow update: if isAdmin() &&
-        isValidId(accessId) &&
-        isValidUserAccess(incoming()) &&
-        incoming().accessId == existing().accessId &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(questionId) &&
+        isValidQuizQuestion(incoming()) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'studentId', 'email', 'studentName', 'memberId', 'roll',
-          'className', 'photoDataUrl', 'buttons', 'marksheetPermissions',
-          'updatedBy', 'updatedAt'
+          'questionType', 'expectedAnswer', 'answerTiles',
+          'question', 'questionReadAloud', 'questionPronunciation', 'questionImage', 'questionAudio',
+          'optionA', 'optionAReadAloud', 'optionAPronunciation', 'optionAImage', 'optionAAudio',
+          'optionB', 'optionBReadAloud', 'optionBPronunciation', 'optionBImage', 'optionBAudio',
+          'optionC', 'optionCReadAloud', 'optionCPronunciation', 'optionCImage', 'optionCAudio',
+          'optionD', 'optionDReadAloud', 'optionDPronunciation', 'optionDImage', 'optionDAudio',
+          'correctIndex', 'updatedAt'
         ]);
-      allow delete: if isAdmin() && isValidId(accessId);
+      allow delete: if isValidId(questionId);
     }
 
-    match /otpSettings/{settingId} {
-      allow get: if isValidId(settingId) && isAdmin();
-      allow list: if isAdmin();
-      allow create, update: if isAdmin() &&
-        settingId == 'current' &&
-        isValidOtpSettings(incoming()) &&
+    match /userProfiles/{profileId} {
+      allow get: if isValidProfileSlotId(profileId);
+      allow list: if request.query.limit != null && request.query.limit <= 10;
+      allow create: if isValidProfileSlotId(profileId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
+      allow update: if isValidProfileSlotId(profileId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().slotNumber == existing().slotNumber &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'roll', 'className', 'memberId', 'mobile',
+          'fatherName', 'motherName', 'photoDataUrl', 'updatedAt'
+        ]);
       allow delete: if false;
     }
 
-    match /studentProfiles/{userId} {
-      allow get: if isValidId(userId) && (
-        isAdmin() ||
-        (isVerifiedUser() && userId == request.auth.uid)
-      );
-      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
-      allow create: if hasVerifiedEmailToken() &&
-        isValidId(userId) &&
-        userId == request.auth.uid &&
-        isValidStudentProfile(incoming()) &&
-        incoming().uid == request.auth.uid &&
-        incoming().email == callerEmail() &&
-        incoming().otpVerified == true &&
-        incoming().submittedOtp == '' &&
+    match /quizLeaderboard/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if request.query.limit != null && request.query.limit <= 50;
+      allow create: if isValidId(entryId) &&
+        isValidQuizLeaderboardEntry(incoming()) &&
+        entryId == incoming().dateKey + '__' + incoming().userId &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        (isDirectoryOwnerByEmail(incoming().studentId) || isDirectoryOwnerByPhone(incoming().studentId));
-      allow update: if isValidId(userId) &&
-        isValidStudentProfile(incoming()) &&
-        incoming().uid == existing().uid &&
-        incoming().email == existing().email &&
+        incoming().updatedAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(entryId);
+    }
+
+    function isValidPhotoPost(data) {
+      return data.keys().hasAll([
+          'authorId', 'authorName', 'authorRoll', 'authorClass',
+          'caption', 'imageDataUrl', 'likedByUserIds',
+          'likesCount', 'commentsCount', 'sharesCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'authorId', 'authorName', 'authorRoll', 'authorClass',
+          'caption', 'imageDataUrl', 'likedByUserIds',
+          'likesCount', 'commentsCount', 'sharesCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidProfileSlotId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+        data.authorRoll is string && data.authorRoll.size() <= 30 &&
+        (data.authorClass == '' || isValidClassName(data.authorClass)) &&
+        data.caption is string && data.caption.size() <= 1000 &&
+        data.imageDataUrl is string && data.imageDataUrl.size() <= 750000 &&
+        (data.caption.size() >= 1 || data.imageDataUrl.size() >= 20) &&
+        data.likedByUserIds is list &&
+        data.likedByUserIds.size() <= 5 &&
+        data.likedByUserIds.hasOnly(['user-1', 'user-2', 'user-3', 'user-4', 'user-5']) &&
+        data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 5 &&
+        data.likesCount == data.likedByUserIds.size() &&
+        data.commentsCount is number && data.commentsCount >= 0 && data.commentsCount <= 100000 &&
+        data.sharesCount is number && data.sharesCount >= 0 && data.sharesCount <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPhotoComment(data) {
+      return data.keys().hasAll([
+          'postId', 'authorId', 'authorName', 'authorRoll', 'authorClass',
+          'text', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'postId', 'authorId', 'authorName', 'authorRoll', 'authorClass',
+          'text', 'createdAt'
+        ]) &&
+        isValidId(data.postId) &&
+        isValidProfileSlotId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+        data.authorRoll is string && data.authorRoll.size() <= 30 &&
+        (data.authorClass == '' || isValidClassName(data.authorClass)) &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    match /photoPosts/{postId} {
+      allow get: if isValidId(postId);
+      allow list: if request.query.limit != null && request.query.limit <= 50;
+      allow create: if isValidId(postId) &&
+        isValidPhotoPost(incoming()) &&
+        incoming().likedByUserIds.size() == 0 &&
+        incoming().likesCount == 0 &&
+        incoming().commentsCount == 0 &&
+        incoming().sharesCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(postId) &&
+        isValidPhotoPost(incoming()) &&
+        incoming().authorId == existing().authorId &&
+        incoming().imageDataUrl == existing().imageDataUrl &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['likedByUserIds', 'likesCount', 'updatedAt']) ||
           (
-            hasVerifiedEmailToken() &&
-            userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) &&
+            (incoming().commentsCount == existing().commentsCount + 1 || incoming().commentsCount == existing().commentsCount - 1)
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['sharesCount', 'updatedAt']) &&
+            incoming().sharesCount == existing().sharesCount + 1
+          ) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'authorName', 'authorRoll', 'authorClass', 'updatedAt'])
+        );
+      allow delete: if isValidId(postId);
+
+      match /comments/{commentId} {
+        allow get: if isValidId(postId) &&
+          isValidId(commentId) &&
+          exists(/databases/$(database)/documents/photoPosts/$(postId));
+        allow list: if isValidId(postId) &&
+          request.query.limit != null &&
+          request.query.limit <= 100 &&
+          exists(/databases/$(database)/documents/photoPosts/$(postId));
+        allow create: if isValidId(postId) &&
+          isValidId(commentId) &&
+          isValidPhotoComment(incoming()) &&
+          incoming().postId == postId &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/photoPosts/$(postId));
+        allow update: if false;
+        allow delete: if isValidId(postId) && isValidId(commentId);
+      }
+    }
+
+    function isValidVideoPost(data) {
+      return data.keys().hasAll([
+          'authorId', 'authorName', 'authorRoll', 'authorClass',
+          'title', 'youtubeUrl', 'youtubeVideoId', 'isShort',
+          'likedByUserIds', 'likesCount', 'sharesCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'authorId', 'authorName', 'authorRoll', 'authorClass',
+          'title', 'youtubeUrl', 'youtubeVideoId', 'isShort',
+          'likedByUserIds', 'likesCount', 'commentsCount', 'sharesCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidProfileSlotId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+        data.authorRoll is string && data.authorRoll.size() <= 30 &&
+        (data.authorClass == '' || isValidClassName(data.authorClass)) &&
+        data.title is string && data.title.size() <= 300 &&
+        data.youtubeUrl is string && data.youtubeUrl.size() >= 10 && data.youtubeUrl.size() <= 300 &&
+        data.youtubeVideoId is string && data.youtubeVideoId.size() == 11 && data.youtubeVideoId.matches('^[a-zA-Z0-9_\\-]{11}$') &&
+        data.isShort is bool &&
+        data.likedByUserIds is list &&
+        data.likedByUserIds.size() <= 5 &&
+        data.likedByUserIds.hasOnly(['user-1', 'user-2', 'user-3', 'user-4', 'user-5']) &&
+        data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 5 &&
+        data.likesCount == data.likedByUserIds.size() &&
+        (!('commentsCount' in data) || (data.commentsCount is number && data.commentsCount >= 0 && data.commentsCount <= 100000)) &&
+        data.sharesCount is number && data.sharesCount >= 0 && data.sharesCount <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVideoComment(data) {
+      return data.keys().hasAll([
+          'videoId', 'authorId', 'authorName', 'authorRoll', 'authorClass',
+          'text', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'videoId', 'authorId', 'authorName', 'authorRoll', 'authorClass',
+          'text', 'createdAt'
+        ]) &&
+        isValidId(data.videoId) &&
+        isValidProfileSlotId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+        data.authorRoll is string && data.authorRoll.size() <= 30 &&
+        (data.authorClass == '' || isValidClassName(data.authorClass)) &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    match /videoPosts/{videoId} {
+      allow get: if isValidId(videoId);
+      allow list: if request.query.limit != null && request.query.limit <= 50;
+      allow create: if isValidId(videoId) &&
+        isValidVideoPost(incoming()) &&
+        incoming().likedByUserIds.size() == 0 &&
+        incoming().likesCount == 0 &&
+        (!('commentsCount' in incoming()) || incoming().commentsCount == 0) &&
+        incoming().sharesCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(videoId) &&
+        isValidVideoPost(incoming()) &&
+        incoming().authorId == existing().authorId &&
+        incoming().youtubeUrl == existing().youtubeUrl &&
+        incoming().youtubeVideoId == existing().youtubeVideoId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['likedByUserIds', 'likesCount', 'updatedAt']) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) &&
             (
-              (
-                incoming().otpVerified == false &&
-                incoming().submittedOtp == '' &&
-                incoming().diff(existing()).affectedKeys().hasOnly([
-                  'studentId', 'otpVerified', 'submittedOtp', 'updatedAt'
-                ]) &&
-                (isDirectoryOwnerByEmail(incoming().studentId) || isDirectoryOwnerByPhone(incoming().studentId))
-              ) ||
-              (
-                incoming().studentId == existing().studentId &&
-                incoming().otpVerified == true &&
-                incoming().submittedOtp.size() >= 1 &&
-                incoming().diff(existing()).affectedKeys().hasOnly([
-                  'otpVerified', 'submittedOtp', 'updatedAt'
-                ]) &&
-                exists(/databases/$(database)/documents/otpSettings/current) &&
-                get(/databases/$(database)/documents/otpSettings/current).data.otpCode == incoming().submittedOtp
-              ) ||
-              (
-                incoming().otpVerified == true &&
-                incoming().submittedOtp == '' &&
-                incoming().diff(existing()).affectedKeys().hasOnly([
-                  'studentId', 'otpVerified', 'submittedOtp', 'updatedAt'
-                ]) &&
-                isDirectoryOwnerByPhone(incoming().studentId)
-              )
+              incoming().commentsCount == (('commentsCount' in existing()) ? existing().commentsCount : 0) + 1 ||
+              incoming().commentsCount == (('commentsCount' in existing()) ? existing().commentsCount : 0) - 1
             )
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['sharesCount', 'updatedAt']) &&
+            incoming().sharesCount == existing().sharesCount + 1
           )
         );
-      allow delete: if (isAdmin() || hasButtonAccess('addStudent')) && isValidId(userId);
+      allow delete: if isValidId(videoId);
+
+      match /comments/{commentId} {
+        allow get: if isValidId(videoId) &&
+          isValidId(commentId) &&
+          exists(/databases/$(database)/documents/videoPosts/$(videoId));
+        allow list: if isValidId(videoId) &&
+          request.query.limit != null &&
+          request.query.limit <= 100 &&
+          exists(/databases/$(database)/documents/videoPosts/$(videoId));
+        allow create: if isValidId(videoId) &&
+          isValidId(commentId) &&
+          isValidVideoComment(incoming()) &&
+          incoming().videoId == videoId &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/videoPosts/$(videoId));
+        allow update: if false;
+        allow delete: if isValidId(videoId) && isValidId(commentId);
+      }
+    }
+
+    match /userAccess/{accessId} {
+      allow read, write: if false;
     }
 
     match /admins/{adminId} {
-      allow get: if isAdmin() && isValidId(adminId);
-      allow list: if false;
-      allow create: if isAdmin() &&
-        isValidId(adminId) &&
-        isValidAdminUser(incoming()) &&
-        incoming().createdAt == request.time;
-      allow update: if false;
-      allow delete: if false;
+      allow read, write: if false;
     }
   }
 }

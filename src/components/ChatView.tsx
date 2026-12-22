@@ -1,19 +1,13 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
   type FormEvent,
   type ReactNode,
 } from 'react';
-import {
-  ImagePlus,
-  LogIn,
-  Mic,
-  Send,
-  Trash2,
-} from 'lucide-react';
-import type { User } from 'firebase/auth';
+import { ImagePlus, Mic, Send, Trash2 } from 'lucide-react';
 import {
   buildConversationId,
   ensureConversationForContact,
@@ -21,10 +15,12 @@ import {
   subscribeContactConversations,
   subscribeConversationMessages,
 } from '../services/firestoreService';
-import type {
-  ChatMessage,
-  ContactEntry,
-  Conversation,
+import {
+  getUserProfileDisplayName,
+  type ChatMessage,
+  type ContactEntry,
+  type Conversation,
+  type UserProfile,
 } from '../types/directory';
 import {
   blobToBase64DataUrl,
@@ -34,11 +30,27 @@ import {
 
 interface ChatViewProps {
   contact: ContactEntry;
-  user: User | null;
   isAdmin: boolean;
-  authError?: string | null;
-  onSignIn: () => Promise<void>;
+  activeUser?: UserProfile;
   onError: (error: Error) => void;
+}
+
+const GUEST_UID_STORAGE_KEY = 'ksa_guest_participant_id';
+
+function getOrCreateGuestUid(): string {
+  try {
+    const existing = window.localStorage.getItem(GUEST_UID_STORAGE_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{4,64}$/.test(existing)) {
+      return existing;
+    }
+    const created = `guest_${Date.now().toString(36)}_${Math.random()
+      .toString(36)
+      .slice(2, 8)}`;
+    window.localStorage.setItem(GUEST_UID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return 'guest_local';
+  }
 }
 
 const URL_REGEX = /((?:https?:\/\/|www\.)[^\s<>"']+)/gi;
@@ -96,12 +108,18 @@ function formatSeconds(totalSec: number): string {
 
 export default function ChatView({
   contact,
-  user,
   isAdmin,
-  authError = null,
-  onSignIn,
+  activeUser,
   onError,
 }: ChatViewProps) {
+  const guestUid = useMemo(() => getOrCreateGuestUid(), []);
+  const participantUid = isAdmin ? 'admin' : activeUser?.id || guestUid;
+  const senderName = isAdmin
+    ? 'এডমিন'
+    : activeUser
+      ? getUserProfileDisplayName(activeUser)
+      : 'ব্যবহারকারী';
+
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -132,36 +150,11 @@ export default function ChatView({
     };
   }, []);
 
-  // Ensure current user's conversation exists and subscribe to threads
+  // Subscribe to threads for this contact
   useEffect(() => {
-    if (!user || !user.emailVerified) {
-      setConversationId(null);
-      setConversations([]);
-      setMessages([]);
-      return;
-    }
-
-    let cancelled = false;
-
-    void ensureConversationForContact(contact, {
-      uid: user.uid,
-      displayName: user.displayName,
-      email: user.email,
-    })
-      .then((ownConvId) => {
-        if (!cancelled) {
-          setConversationId((prev) => prev || ownConvId);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          onError(err instanceof Error ? err : new Error(String(err)));
-        }
-      });
-
     const unsubConvs = subscribeContactConversations(
       contact.id,
-      user.uid,
+      participantUid,
       isAdmin,
       (items) => {
         setConversations(items);
@@ -171,46 +164,57 @@ export default function ChatView({
             return items[0].id;
           });
         } else {
-          setConversationId(buildConversationId(contact.id, user.uid));
+          setConversationId(buildConversationId(contact.id, participantUid));
         }
       },
       onError
     );
 
-    return () => {
-      cancelled = true;
-      unsubConvs();
-    };
-  }, [contact, user, isAdmin, onError]);
+    return unsubConvs;
+  }, [contact.id, participantUid, isAdmin, onError]);
 
-  // Subscribe to messages for active conversation
+  const activeConvId =
+    conversationId || buildConversationId(contact.id, participantUid);
+  const activeConversationExists = conversations.some(
+    (c) => c.id === activeConvId
+  );
+
+  // Subscribe to messages once conversation document exists
   useEffect(() => {
-    if (!user || !conversationId) {
+    if (!activeConvId || !activeConversationExists) {
       setMessages([]);
       return;
     }
 
     const unsub = subscribeConversationMessages(
-      conversationId,
+      activeConvId,
       setMessages,
       onError
     );
 
     return unsub;
-  }, [user, conversationId, onError]);
+  }, [activeConvId, activeConversationExists, onError]);
 
   // Auto-scroll to newest message
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  const activeConvId =
-    conversationId ||
-    (user ? buildConversationId(contact.id, user.uid) : null);
+  const ensureActiveConversation = async (): Promise<string> => {
+    const activeConv = conversations.find((c) => c.id === activeConvId);
+    if (activeConv) {
+      return activeConv.id;
+    }
+    return ensureConversationForContact(contact, {
+      uid: participantUid,
+      displayName: senderName,
+      email: null,
+    });
+  };
 
   const handleSendText = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!user || !activeConvId || !text.trim() || isSending) return;
+    if (!text.trim() || isSending) return;
 
     const outgoingText = text.trim();
     setText('');
@@ -218,15 +222,12 @@ export default function ChatView({
     setIsSending(true);
 
     try {
-      await ensureConversationForContact(contact, {
-        uid: user.uid,
-        displayName: user.displayName,
-        email: user.email,
-      });
+      const targetConvId = await ensureActiveConversation();
+      setConversationId(targetConvId);
       await sendChatMessageToFirestore({
-        conversationId: activeConvId,
-        senderUid: user.uid,
-        senderName: user.displayName || user.email || 'ব্যবহারকারী',
+        conversationId: targetConvId,
+        senderUid: participantUid,
+        senderName,
         senderRole: isAdmin ? 'admin' : 'user',
         type: 'text',
         text: outgoingText,
@@ -246,7 +247,7 @@ export default function ChatView({
     if (imageInputRef.current) {
       imageInputRef.current.value = '';
     }
-    if (!file || !user || !activeConvId) return;
+    if (!file) return;
 
     if (!file.type.startsWith('image/')) {
       setStatusError('শুধুমাত্র ইমেজ ফাইল নির্বাচন করুন।');
@@ -256,16 +257,13 @@ export default function ChatView({
     setStatusError(null);
     setIsSending(true);
     try {
-      const dataUrl = await compressChatImage(file, 1080);
-      await ensureConversationForContact(contact, {
-        uid: user.uid,
-        displayName: user.displayName,
-        email: user.email,
-      });
+      const dataUrl = await compressChatImage(file, 800);
+      const targetConvId = await ensureActiveConversation();
+      setConversationId(targetConvId);
       await sendChatMessageToFirestore({
-        conversationId: activeConvId,
-        senderUid: user.uid,
-        senderName: user.displayName || user.email || 'ব্যবহারকারী',
+        conversationId: targetConvId,
+        senderUid: participantUid,
+        senderName,
         senderRole: isAdmin ? 'admin' : 'user',
         type: 'image',
         text: '',
@@ -292,7 +290,7 @@ export default function ChatView({
   };
 
   const startVoiceRecording = async () => {
-    if (!user || !activeConvId || isRecording || isSending) return;
+    if (isRecording || isSending) return;
     if (
       typeof navigator === 'undefined' ||
       !navigator.mediaDevices ||
@@ -340,15 +338,12 @@ export default function ChatView({
           setIsSending(true);
           try {
             const mediaDataUrl = await blobToBase64DataUrl(audioBlob);
-            await ensureConversationForContact(contact, {
-              uid: user.uid,
-              displayName: user.displayName,
-              email: user.email,
-            });
+            const targetConvId = await ensureActiveConversation();
+            setConversationId(targetConvId);
             await sendChatMessageToFirestore({
-              conversationId: activeConvId,
-              senderUid: user.uid,
-              senderName: user.displayName || user.email || 'ব্যবহারকারী',
+              conversationId: targetConvId,
+              senderUid: participantUid,
+              senderName,
               senderRole: isAdmin ? 'admin' : 'user',
               type: 'voice',
               text: '',
@@ -372,7 +367,10 @@ export default function ChatView({
       recordTimerRef.current = window.setInterval(() => {
         recordSecondsRef.current += 1;
         setRecordSeconds(recordSecondsRef.current);
-        if (recordSecondsRef.current >= 45 && mediaRecorderRef.current?.state === 'recording') {
+        if (
+          recordSecondsRef.current >= 45 &&
+          mediaRecorderRef.current?.state === 'recording'
+        ) {
           mediaRecorderRef.current.stop();
         }
       }, 1000);
@@ -486,194 +484,173 @@ export default function ChatView({
       </div>
 
       {/* Chat Area */}
-      {!user ? (
-        <div className="bg-white border border-slate-200 rounded-2xl p-8 flex flex-col items-center justify-center text-center gap-4 min-h-[320px]">
-          <p className="text-base font-medium text-slate-800">
-            মেসেজ পাঠাতে Google দিয়ে লগইন করুন
-          </p>
-          {authError && (
-            <p className="text-xs font-medium text-red-600 max-w-sm">
-              {authError}
-            </p>
-          )}
-          <button
-            type="button"
-            onClick={() => void onSignIn()}
-            className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition-colors cursor-pointer"
-          >
-            <LogIn className="w-4 h-4" aria-hidden="true" />
-            Google দিয়ে লগইন করুন
-          </button>
-        </div>
-      ) : (
-        <div className="bg-white border border-slate-200 rounded-2xl flex flex-col overflow-hidden flex-1 min-h-[420px] max-h-[68vh]">
-          {/* Messages List */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-5 flex flex-col gap-3 bg-slate-50/60">
-            {messages.length === 0 ? (
-              <div className="flex-1 flex items-center justify-center text-center py-10">
-                <p className="text-sm text-slate-400">
-                  এখনো কোনো মেসেজ নেই। কথা বলা শুরু করুন।
-                </p>
-              </div>
-            ) : (
-              messages.map((msg) => {
-                const isOwn = msg.senderUid === user.uid;
-                return (
+      <div className="bg-white border border-slate-200 rounded-2xl flex flex-col overflow-hidden flex-1 min-h-[420px] max-h-[68vh]">
+        {/* Messages List */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 flex flex-col gap-3 bg-slate-50/60">
+          {messages.length === 0 ? (
+            <div className="flex-1 flex items-center justify-center text-center py-10">
+              <p className="text-sm text-slate-400">
+                এখনো কোনো মেসেজ নেই। কথা বলা শুরু করুন।
+              </p>
+            </div>
+          ) : (
+            messages.map((msg) => {
+              const isOwn = msg.senderUid === participantUid;
+              return (
+                <div
+                  key={msg.id}
+                  className={`flex flex-col max-w-[82%] sm:max-w-[72%] ${
+                    isOwn ? 'self-end items-end' : 'self-start items-start'
+                  }`}
+                >
+                  <span className="text-[11px] text-slate-400 mb-1 px-1">
+                    {msg.senderName}
+                  </span>
+
                   <div
-                    key={msg.id}
-                    className={`flex flex-col max-w-[82%] sm:max-w-[72%] ${
-                      isOwn ? 'self-end items-end' : 'self-start items-start'
+                    className={`rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${
+                      isOwn
+                        ? 'bg-slate-900 text-white rounded-br-sm'
+                        : 'bg-white border border-slate-200 text-slate-900 rounded-bl-sm'
                     }`}
                   >
-                    <span className="text-[11px] text-slate-400 mb-1 px-1">
-                      {msg.senderName}
-                    </span>
+                    {msg.type === 'text' && (
+                      <p className="whitespace-pre-wrap break-words">
+                        {renderTextWithLinks(msg.text, isOwn)}
+                      </p>
+                    )}
 
-                    <div
-                      className={`rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${
-                        isOwn
-                          ? 'bg-slate-900 text-white rounded-br-sm'
-                          : 'bg-white border border-slate-200 text-slate-900 rounded-bl-sm'
-                      }`}
-                    >
-                      {msg.type === 'text' && (
-                        <p className="whitespace-pre-wrap break-words">
-                          {renderTextWithLinks(msg.text, isOwn)}
-                        </p>
-                      )}
+                    {msg.type === 'image' && msg.mediaDataUrl && (
+                      <a
+                        href={msg.mediaDataUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block"
+                      >
+                        <img
+                          src={msg.mediaDataUrl}
+                          alt="পাঠানো ছবি"
+                          referrerPolicy="no-referrer"
+                          className="rounded-xl max-w-[240px] sm:max-w-[290px] max-h-[280px] object-cover"
+                        />
+                      </a>
+                    )}
 
-                      {msg.type === 'image' && msg.mediaDataUrl && (
-                        <a
-                          href={msg.mediaDataUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="block"
+                    {msg.type === 'voice' && msg.mediaDataUrl && (
+                      <div className="flex flex-col gap-1.5 min-w-[210px]">
+                        <audio
+                          controls
+                          src={msg.mediaDataUrl}
+                          className="w-full max-w-[250px] h-9"
+                        />
+                        <span
+                          className={`text-[11px] tabular-nums ${
+                            isOwn ? 'text-slate-300' : 'text-slate-500'
+                          }`}
                         >
-                          <img
-                            src={msg.mediaDataUrl}
-                            alt="পাঠানো ছবি"
-                            referrerPolicy="no-referrer"
-                            className="rounded-xl max-w-[240px] sm:max-w-[290px] max-h-[280px] object-cover"
-                          />
-                        </a>
-                      )}
-
-                      {msg.type === 'voice' && msg.mediaDataUrl && (
-                        <div className="flex flex-col gap-1.5 min-w-[210px]">
-                          <audio
-                            controls
-                            src={msg.mediaDataUrl}
-                            className="w-full max-w-[250px] h-9"
-                          />
-                          <span
-                            className={`text-[11px] tabular-nums ${
-                              isOwn ? 'text-slate-300' : 'text-slate-500'
-                            }`}
-                          >
-                            ভয়েস · {formatSeconds(msg.durationSec)}
-                          </span>
-                        </div>
-                      )}
-                    </div>
+                          ভয়েস · {formatSeconds(msg.durationSec)}
+                        </span>
+                      </div>
+                    )}
                   </div>
-                );
-              })
-            )}
-            <div ref={messagesEndRef} />
-          </div>
+                </div>
+              );
+            })
+          )}
+          <div ref={messagesEndRef} />
+        </div>
 
-          {statusError && (
-            <div className="px-4 py-2 bg-red-50 border-t border-red-200 text-xs font-medium text-red-700">
-              {statusError}
+        {statusError && (
+          <div className="px-4 py-2 bg-red-50 border-t border-red-200 text-xs font-medium text-red-700">
+            {statusError}
+          </div>
+        )}
+
+        {/* Composer Bar */}
+        <form
+          onSubmit={handleSendText}
+          className="p-3 bg-white border-t border-slate-200 flex items-center gap-2"
+        >
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/*"
+            onChange={(e) => void handleImageSelect(e)}
+            className="hidden"
+            aria-label="ছবি পাঠান"
+          />
+
+          <button
+            type="button"
+            disabled={isSending || isRecording}
+            onClick={() => imageInputRef.current?.click()}
+            aria-label="ছবি পাঠান"
+            className="w-11 h-11 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-50 flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+          >
+            <ImagePlus className="w-5 h-5" aria-hidden="true" />
+          </button>
+
+          {isRecording ? (
+            <div className="flex-1 h-11 px-3.5 rounded-xl bg-red-50 border border-red-200 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-red-600 animate-pulse" />
+                <span className="text-sm font-medium text-red-900 tabular-nums">
+                  রেকর্ডিং {formatSeconds(recordSeconds)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={cancelVoiceRecording}
+                aria-label="ভয়েস বাতিল করুন"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 hover:text-red-900 px-2 py-1 rounded-lg hover:bg-red-100 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                বাতিল
+              </button>
             </div>
+          ) : (
+            <input
+              type="text"
+              value={text}
+              disabled={isSending}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="মেসেজ লিখুন..."
+              maxLength={2000}
+              className="flex-1 h-11 px-3.5 rounded-xl bg-slate-100 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+            />
           )}
 
-          {/* Composer Bar */}
-          <form
-            onSubmit={handleSendText}
-            className="p-3 bg-white border-t border-slate-200 flex items-center gap-2"
-          >
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/*"
-              onChange={(e) => void handleImageSelect(e)}
-              className="hidden"
-              aria-label="ছবি পাঠান"
-            />
-
+          {isRecording ? (
             <button
               type="button"
-              disabled={isSending || isRecording}
-              onClick={() => imageInputRef.current?.click()}
-              aria-label="ছবি পাঠান"
-              className="w-11 h-11 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-50 flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+              onClick={stopAndSendVoice}
+              aria-label="ভয়েস পাঠান"
+              className="w-11 h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
             >
-              <ImagePlus className="w-5 h-5" aria-hidden="true" />
+              <Send className="w-5 h-5" aria-hidden="true" />
             </button>
-
-            {isRecording ? (
-              <div className="flex-1 h-11 px-3.5 rounded-xl bg-red-50 border border-red-200 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-red-600 animate-pulse" />
-                  <span className="text-sm font-medium text-red-900 tabular-nums">
-                    রেকর্ডিং {formatSeconds(recordSeconds)}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={cancelVoiceRecording}
-                  aria-label="ভয়েস বাতিল করুন"
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 hover:text-red-900 px-2 py-1 rounded-lg hover:bg-red-100 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  বাতিল
-                </button>
-              </div>
-            ) : (
-              <input
-                type="text"
-                value={text}
-                disabled={isSending}
-                onChange={(e) => setText(e.target.value)}
-                placeholder="মেসেজ লিখুন..."
-                maxLength={2000}
-                className="flex-1 h-11 px-3.5 rounded-xl bg-slate-100 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
-              />
-            )}
-
-            {isRecording ? (
-              <button
-                type="button"
-                onClick={stopAndSendVoice}
-                aria-label="ভয়েস পাঠান"
-                className="w-11 h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
-              >
-                <Send className="w-5 h-5" aria-hidden="true" />
-              </button>
-            ) : hasTypedText ? (
-              <button
-                type="submit"
-                disabled={isSending}
-                aria-label="পাঠান"
-                className="w-11 h-11 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
-              >
-                <Send className="w-5 h-5" aria-hidden="true" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={isSending}
-                onClick={() => void startVoiceRecording()}
-                aria-label="ভয়েস রেকর্ড করুন"
-                className="w-11 h-11 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
-              >
-                <Mic className="w-5 h-5" aria-hidden="true" />
-              </button>
-            )}
-          </form>
-        </div>
-      )}
+          ) : hasTypedText ? (
+            <button
+              type="submit"
+              disabled={isSending}
+              aria-label="পাঠান"
+              className="w-11 h-11 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+            >
+              <Send className="w-5 h-5" aria-hidden="true" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isSending}
+              onClick={() => void startVoiceRecording()}
+              aria-label="ভয়েস রেকর্ড করুন"
+              className="w-11 h-11 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+            >
+              <Mic className="w-5 h-5" aria-hidden="true" />
+            </button>
+          )}
+        </form>
+      </div>
     </section>
   );
 }

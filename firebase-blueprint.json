@@ -24,7 +24,7 @@
         },
         "uploadedBy": {
           "type": "string",
-          "description": "UID of the admin who uploaded the image.",
+          "description": "Actor identifier for the uploader.",
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "maxLength": 128
         },
@@ -64,17 +64,22 @@
         },
         "fatherName": {
           "type": "string",
-          "description": "Father's name (admin-only).",
+          "description": "Father's name.",
           "maxLength": 100
         },
         "motherName": {
           "type": "string",
-          "description": "Mother's name (admin-only).",
+          "description": "Mother's name.",
           "maxLength": 100
         },
         "mobile": {
           "type": "string",
           "description": "Mobile contact number.",
+          "maxLength": 30
+        },
+        "mobileNormalized": {
+          "type": "string",
+          "description": "Normalized E.164 mobile number.",
           "maxLength": 30
         },
         "gmail": {
@@ -89,11 +94,17 @@
         },
         "approved": {
           "type": "boolean",
-          "description": "Whether the entry is approved by an admin."
+          "description": "Whether the entry is approved."
+        },
+        "status": {
+          "type": "string",
+          "description": "Workflow state of the directory entry.",
+          "enum": ["pending", "applied", "approved"],
+          "maxLength": 20
         },
         "createdBy": {
           "type": "string",
-          "description": "UID of the admin who created this record.",
+          "description": "Actor identifier that created this record.",
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "maxLength": 128
         },
@@ -116,8 +127,10 @@
         "fatherName",
         "motherName",
         "mobile",
+        "mobileNormalized",
         "gmail",
         "approved",
+        "status",
         "createdBy",
         "createdAt",
         "updatedAt"
@@ -282,22 +295,6 @@
       },
       "required": ["senderUid", "senderName", "senderRole", "type", "text", "mediaDataUrl", "durationSec", "createdAt"]
     },
-    "AdminUser": {
-      "title": "AdminUser",
-      "description": "Registered admin user document keyed by Firebase Auth UID.",
-      "type": "object",
-      "properties": {
-        "email": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["email", "createdAt"]
-    },
     "SubjectMarks": {
       "title": "SubjectMarks",
       "description": "Marks for the 9 school subjects (-1 indicates not entered).",
@@ -327,7 +324,7 @@
     },
     "Marksheet": {
       "title": "Marksheet",
-      "description": "Student marksheet scores managed by admins.",
+      "description": "Student marksheet scores.",
       "type": "object",
       "properties": {
         "studentId": {
@@ -375,70 +372,120 @@
         "updatedAt"
       ]
     },
-    "UserAccessButtons": {
-      "title": "UserAccessButtons",
-      "description": "Feature buttons delegated to a student or teacher account.",
+    "QuizQuestion": {
+      "title": "QuizQuestion",
+      "description": "Single-player quiz question supporting either 4-option MCQ or typed-answer format, with optional pronunciation/voice recordings and images managed by admin.",
       "type": "object",
       "properties": {
-        "addStudent": { "type": "boolean" },
-        "contact": { "type": "boolean" },
-        "uploadImage": { "type": "boolean" },
-        "marksheet": { "type": "boolean" }
-      },
-      "required": ["addStudent", "contact", "uploadImage", "marksheet"]
-    },
-    "UserAccess": {
-      "title": "UserAccess",
-      "description": "Delegated Home Page button and marksheet subject permissions keyed by normalized email ID.",
-      "type": "object",
-      "properties": {
-        "accessId": {
+        "questionType": {
           "type": "string",
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "maxLength": 128
+          "enum": ["mcq", "text"]
         },
-        "studentId": {
+        "expectedAnswer": {
           "type": "string",
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "maxLength": 128
+          "maxLength": 200
         },
-        "email": {
+        "answerTiles": {
+          "type": "array",
+          "description": "Letters and vowel/kar signs shown on screen for building the answer."
+        },
+        "question": {
           "type": "string",
-          "maxLength": 120
+          "maxLength": 500
         },
-        "studentName": {
+        "questionReadAloud": {
+          "type": "boolean"
+        },
+        "questionPronunciation": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 100
+          "maxLength": 300
         },
-        "memberId": {
+        "questionImage": {
           "type": "string",
-          "maxLength": 40
+          "maxLength": 160000
         },
-        "roll": {
+        "questionAudio": {
           "type": "string",
-          "maxLength": 30
+          "maxLength": 110000
         },
-        "className": {
+        "optionA": {
           "type": "string",
-          "enum": ["শিক্ষক", "প্লে", "নার্সারী", "প্রথম", "দ্বিতীয়", "তৃতীয়", "চতুর্থ", "পঞ্চম"],
-          "maxLength": 30
+          "maxLength": 200
         },
-        "photoDataUrl": {
+        "optionAReadAloud": {
+          "type": "boolean"
+        },
+        "optionAPronunciation": {
           "type": "string",
-          "maxLength": 150000
+          "maxLength": 200
         },
-        "buttons": {
-          "type": "object",
-          "$ref": "#/entities/UserAccessButtons"
-        },
-        "marksheetPermissions": {
-          "type": "object"
-        },
-        "updatedBy": {
+        "optionAImage": {
           "type": "string",
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "maxLength": 128
+          "maxLength": 110000
+        },
+        "optionAAudio": {
+          "type": "string",
+          "maxLength": 85000
+        },
+        "optionB": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "optionBReadAloud": {
+          "type": "boolean"
+        },
+        "optionBPronunciation": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "optionBImage": {
+          "type": "string",
+          "maxLength": 110000
+        },
+        "optionBAudio": {
+          "type": "string",
+          "maxLength": 85000
+        },
+        "optionC": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "optionCReadAloud": {
+          "type": "boolean"
+        },
+        "optionCPronunciation": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "optionCImage": {
+          "type": "string",
+          "maxLength": 110000
+        },
+        "optionCAudio": {
+          "type": "string",
+          "maxLength": 85000
+        },
+        "optionD": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "optionDReadAloud": {
+          "type": "boolean"
+        },
+        "optionDPronunciation": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "optionDImage": {
+          "type": "string",
+          "maxLength": 110000
+        },
+        "optionDAudio": {
+          "type": "string",
+          "maxLength": 85000
+        },
+        "correctIndex": {
+          "type": "number"
         },
         "createdAt": {
           "type": "string",
@@ -450,31 +497,33 @@
         }
       },
       "required": [
-        "accessId",
-        "studentId",
-        "email",
-        "studentName",
-        "memberId",
-        "roll",
-        "className",
-        "buttons",
-        "marksheetPermissions",
-        "updatedBy",
+        "question",
+        "optionA",
+        "optionB",
+        "optionC",
+        "optionD",
+        "correctIndex",
         "createdAt",
         "updatedAt"
       ]
     },
-    "StudentDirectoryIndex": {
-      "title": "StudentDirectoryIndex",
-      "description": "Non-PII class and ID lookup index for students and teachers during sign-in selection.",
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "One of the 5 selectable user profiles on the Home Page with customizable name, roll, class, and details.",
       "type": "object",
       "properties": {
+        "slotNumber": {
+          "type": "number"
+        },
         "name": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 100
         },
         "roll": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "className": {
           "type": "string",
           "maxLength": 30
         },
@@ -482,87 +531,21 @@
           "type": "string",
           "maxLength": 40
         },
-        "className": {
+        "mobile": {
           "type": "string",
-          "enum": ["শিক্ষক", "প্লে", "নার্সারী", "প্রথম", "দ্বিতীয়", "তৃতীয়", "চতুর্থ", "পঞ্চম"],
           "maxLength": 30
+        },
+        "fatherName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "motherName": {
+          "type": "string",
+          "maxLength": 100
         },
         "photoDataUrl": {
           "type": "string",
           "maxLength": 150000
-        },
-        "approved": {
-          "type": "boolean"
-        },
-        "isClaimed": {
-          "type": "boolean"
-        },
-        "isPublicIndex": {
-          "type": "boolean"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "name",
-        "roll",
-        "memberId",
-        "className",
-        "approved",
-        "isClaimed",
-        "isPublicIndex",
-        "updatedAt"
-      ]
-    },
-    "OtpSettings": {
-      "title": "OtpSettings",
-      "description": "Admin-configured OTP code for student login verification (admin-readable only).",
-      "type": "object",
-      "properties": {
-        "otpCode": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 20
-        },
-        "updatedBy": {
-          "type": "string",
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "maxLength": 128
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["otpCode", "updatedBy", "updatedAt"]
-    },
-    "StudentProfile": {
-      "title": "StudentProfile",
-      "description": "Signed-in user's claimed student ID and server-verified OTP verification state.",
-      "type": "object",
-      "properties": {
-        "uid": {
-          "type": "string",
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "maxLength": 128
-        },
-        "studentId": {
-          "type": "string",
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "maxLength": 128
-        },
-        "email": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "otpVerified": {
-          "type": "boolean"
-        },
-        "submittedOtp": {
-          "type": "string",
-          "maxLength": 20
         },
         "createdAt": {
           "type": "string",
@@ -573,21 +556,337 @@
           "format": "date-time"
         }
       },
-      "required": ["uid", "studentId", "email", "otpVerified", "submittedOtp", "createdAt", "updatedAt"]
+      "required": [
+        "slotNumber",
+        "name",
+        "roll",
+        "className",
+        "memberId",
+        "mobile",
+        "fatherName",
+        "motherName",
+        "photoDataUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuizLeaderboardEntry": {
+      "title": "QuizLeaderboardEntry",
+      "description": "Daily quiz leaderboard score entry per user slot, automatically scoped to today's dateKey.",
+      "type": "object",
+      "properties": {
+        "dateKey": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "userId": {
+          "type": "string",
+          "enum": ["user-1", "user-2", "user-3", "user-4", "user-5"],
+          "maxLength": 20
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "userRoll": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "className": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "score": {
+          "type": "number"
+        },
+        "totalTimeMs": {
+          "type": "number"
+        },
+        "correctCount": {
+          "type": "number"
+        },
+        "wrongCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "dateKey",
+        "userId",
+        "userName",
+        "userRoll",
+        "className",
+        "score",
+        "totalTimeMs",
+        "correctCount",
+        "wrongCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PhotoPost": {
+      "title": "PhotoPost",
+      "description": "User-uploaded photo post with caption and like, comment, and share counters.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "enum": ["user-1", "user-2", "user-3", "user-4", "user-5"],
+          "maxLength": 20
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "authorRoll": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "authorClass": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "imageDataUrl": {
+          "type": "string",
+          "description": "Compressed JPEG data URL of the uploaded image (optional if caption is provided).",
+          "maxLength": 750000
+        },
+        "likedByUserIds": {
+          "type": "array",
+          "description": "Bounded list of up to 5 user profile slot IDs who liked the post."
+        },
+        "likesCount": {
+          "type": "number"
+        },
+        "commentsCount": {
+          "type": "number"
+        },
+        "sharesCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "authorId",
+        "authorName",
+        "authorRoll",
+        "authorClass",
+        "caption",
+        "imageDataUrl",
+        "likedByUserIds",
+        "likesCount",
+        "commentsCount",
+        "sharesCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PhotoComment": {
+      "title": "PhotoComment",
+      "description": "Comment on a photo post.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "authorId": {
+          "type": "string",
+          "enum": ["user-1", "user-2", "user-3", "user-4", "user-5"],
+          "maxLength": 20
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "authorRoll": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "authorClass": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "postId",
+        "authorId",
+        "authorName",
+        "authorRoll",
+        "authorClass",
+        "text",
+        "createdAt"
+      ]
+    },
+    "VideoPost": {
+      "title": "VideoPost",
+      "description": "User-submitted YouTube video post with optional caption, likes, and shares.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "enum": ["user-1", "user-2", "user-3", "user-4", "user-5"],
+          "maxLength": 20
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "authorRoll": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "authorClass": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "youtubeUrl": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 300
+        },
+        "youtubeVideoId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]{11}$",
+          "minLength": 11,
+          "maxLength": 11
+        },
+        "isShort": {
+          "type": "boolean"
+        },
+        "likedByUserIds": {
+          "type": "array",
+          "description": "Bounded list of up to 5 user profile slot IDs who liked the video."
+        },
+        "likesCount": {
+          "type": "number"
+        },
+        "commentsCount": {
+          "type": "number"
+        },
+        "sharesCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "authorId",
+        "authorName",
+        "authorRoll",
+        "authorClass",
+        "title",
+        "youtubeUrl",
+        "youtubeVideoId",
+        "isShort",
+        "likedByUserIds",
+        "likesCount",
+        "sharesCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VideoComment": {
+      "title": "VideoComment",
+      "description": "Comment on a video post.",
+      "type": "object",
+      "properties": {
+        "videoId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "authorId": {
+          "type": "string",
+          "enum": ["user-1", "user-2", "user-3", "user-4", "user-5"],
+          "maxLength": 20
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "authorRoll": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "authorClass": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "videoId",
+        "authorId",
+        "authorName",
+        "authorRoll",
+        "authorClass",
+        "text",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
     "/galleryImages/{imageId}": {
       "schema": { "$ref": "#/entities/GalleryImage" },
-      "description": "Publicly readable 3:2 banner images managed by admins."
+      "description": "Publicly readable 3:2 banner images."
     },
     "/directoryEntries/{entryId}": {
       "schema": { "$ref": "#/entities/DirectoryEntry" },
-      "description": "Admin-only full student and teacher directory records."
-    },
-    "/studentDirectoryIndex/{entryId}": {
-      "schema": { "$ref": "#/entities/StudentDirectoryIndex" },
-      "description": "Non-PII class/ID lookup cards shown after Google login for ID claiming."
+      "description": "Student and teacher directory records."
     },
     "/contacts/{contactId}": {
       "schema": { "$ref": "#/entities/ContactEntry" },
@@ -603,23 +902,35 @@
     },
     "/marksheets/{studentId}": {
       "schema": { "$ref": "#/entities/Marksheet" },
-      "description": "Admin-managed student subject marksheets keyed by directory entry ID."
+      "description": "Student subject marksheets keyed by directory entry ID."
     },
-    "/userAccess/{accessId}": {
-      "schema": { "$ref": "#/entities/UserAccess" },
-      "description": "Delegated access permissions granted by admin to student/teacher Gmail accounts."
+    "/quizQuestions/{questionId}": {
+      "schema": { "$ref": "#/entities/QuizQuestion" },
+      "description": "Admin-managed 4-option quiz questions played by single user."
     },
-    "/otpSettings/{settingId}": {
-      "schema": { "$ref": "#/entities/OtpSettings" },
-      "description": "Admin-only OTP secret document used by security rules to verify student OTPs."
+    "/userProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "The 5 selectable user profile slots shown at the bottom of the Home Page."
     },
-    "/studentProfiles/{userId}": {
-      "schema": { "$ref": "#/entities/StudentProfile" },
-      "description": "Per-UID claimed student ID and OTP verification status."
+    "/quizLeaderboard/{entryId}": {
+      "schema": { "$ref": "#/entities/QuizLeaderboardEntry" },
+      "description": "Daily quiz leaderboard entries keyed by dateKey and userId."
     },
-    "/admins/{adminId}": {
-      "schema": { "$ref": "#/entities/AdminUser" },
-      "description": "Admin role documents keyed by UID."
+    "/photoPosts/{postId}": {
+      "schema": { "$ref": "#/entities/PhotoPost" },
+      "description": "Uploaded photo posts with likes, commentsCount, and sharesCount."
+    },
+    "/photoPosts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PhotoComment" },
+      "description": "Comments belonging to a photo post."
+    },
+    "/videoPosts/{videoId}": {
+      "schema": { "$ref": "#/entities/VideoPost" },
+      "description": "Video posts uploaded by link with likes, commentsCount, and sharesCount."
+    },
+    "/videoPosts/{videoId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/VideoComment" },
+      "description": "Comments belonging to a video post."
     }
   }
 }
