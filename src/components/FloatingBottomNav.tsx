@@ -233,6 +233,7 @@ export default function FloatingBottomNav({
                 aria-label={item.label}
                 title={item.label}
                 aria-current={isActive ? 'page' : undefined}
+                data-nav-home={item.key === 'home' ? 'true' : undefined}
                 className={`relative z-10 min-h-[48px] w-full rounded-full flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${
                   isDarkTheme
                     ? 'focus-visible:ring-white/70'

@@ -18,6 +18,11 @@
     color: #0f172a;
     margin: 0;
   }
+  html:fullscreen,
+  html:-webkit-full-screen {
+    background-color: #f8fafc;
+    overflow-y: auto;
+  }
 }
 
 @keyframes comment-backdrop-in {

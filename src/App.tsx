@@ -101,6 +101,44 @@ function readStoredActiveUserId(): UserProfileSlotId {
   return 'user-1';
 }
 
+async function enterAppFullscreen(): Promise<void> {
+  if (typeof document === 'undefined') return;
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element | null;
+  };
+  if (doc.fullscreenElement || doc.webkitFullscreenElement) return;
+  const el = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void> | void;
+  };
+  try {
+    if (el.requestFullscreen) {
+      await el.requestFullscreen();
+    } else if (el.webkitRequestFullscreen) {
+      await el.webkitRequestFullscreen();
+    }
+  } catch {
+    // Browsers may block fullscreen outside direct user gestures or in restricted iframes
+  }
+}
+
+async function exitAppFullscreen(): Promise<void> {
+  if (typeof document === 'undefined') return;
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element | null;
+    webkitExitFullscreen?: () => Promise<void> | void;
+  };
+  if (!doc.fullscreenElement && !doc.webkitFullscreenElement) return;
+  try {
+    if (doc.exitFullscreen) {
+      await doc.exitFullscreen();
+    } else if (doc.webkitExitFullscreen) {
+      await doc.webkitExitFullscreen();
+    }
+  } catch {
+    // Ignore fullscreen exit errors
+  }
+}
+
 export default function App() {
   const { isStandalone } = usePWAInstall();
   const [gateBypassed, setGateBypassed] = useState<boolean>(() =>
@@ -108,7 +146,14 @@ export default function App() {
   );
 
   if (!isStandalone && !gateBypassed) {
-    return <PWAInstallGate onBypass={() => setGateBypassed(true)} />;
+    return (
+      <PWAInstallGate
+        onBypass={() => {
+          setGateBypassed(true);
+          void enterAppFullscreen();
+        }}
+      />
+    );
   }
 
   return <SchoolApp />;
@@ -228,6 +273,28 @@ function SchoolApp() {
       window.clearInterval(timer);
     };
   }, [authSession, verifyActiveSession]);
+
+  const fullscreenPausedByHomeRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    void enterAppFullscreen();
+
+    const handleFirstUserGesture = (event: Event) => {
+      const target = event.target as Element | null;
+      if (target?.closest('[data-nav-home]')) {
+        return;
+      }
+      if (fullscreenPausedByHomeRef.current) {
+        return;
+      }
+      void enterAppFullscreen();
+    };
+
+    window.addEventListener('click', handleFirstUserGesture);
+    return () => {
+      window.removeEventListener('click', handleFirstUserGesture);
+    };
+  }, []);
 
   const handleLogout = useCallback(() => {
     const token = authSession?.token;
@@ -514,6 +581,10 @@ function SchoolApp() {
   };
 
   const navigateTo = (page: PageView) => {
+    if (page !== 'student') {
+      fullscreenPausedByHomeRef.current = false;
+      void enterAppFullscreen();
+    }
     if (
       page === 'admin' ||
       page === 'student-quiz' ||
@@ -535,6 +606,8 @@ function SchoolApp() {
   }, []);
 
   const handleOpenHomeTab = useCallback(() => {
+    fullscreenPausedByHomeRef.current = true;
+    void exitAppFullscreen();
     setPhotoUploadTrigger(0);
     setIsFeedOverlayOpen(false);
     setActiveChatContact(null);
@@ -544,6 +617,8 @@ function SchoolApp() {
   }, []);
 
   const handleOpenPostsTab = useCallback(() => {
+    fullscreenPausedByHomeRef.current = false;
+    void enterAppFullscreen();
     requireAuth('পোস্ট পেজ', () => {
       const currIdx = getCurrentSwipeIndex();
       if (currIdx > 0) {
@@ -561,6 +636,8 @@ function SchoolApp() {
   }, [getCurrentSwipeIndex, requireAuth, triggerPageSlide]);
 
   const handleOpenVideosTab = useCallback(() => {
+    fullscreenPausedByHomeRef.current = false;
+    void enterAppFullscreen();
     requireAuth('ভিডিও রিলস', () => {
       const currIdx = getCurrentSwipeIndex();
       if (currIdx !== -1 && currIdx !== 1) {
@@ -575,6 +652,8 @@ function SchoolApp() {
   }, [getCurrentSwipeIndex, requireAuth, triggerPageSlide]);
 
   const handleOpenPhotoUpload = useCallback(() => {
+    fullscreenPausedByHomeRef.current = false;
+    void enterAppFullscreen();
     requireAuth('ছবি আপলোড', () => {
       if (activePage !== 'student-posts') {
         setFeedTab('posts');
@@ -587,6 +666,8 @@ function SchoolApp() {
   }, [activePage, requireAuth]);
 
   const handleOpenProfilePage = useCallback(() => {
+    fullscreenPausedByHomeRef.current = false;
+    void enterAppFullscreen();
     requireAuth('প্রোফাইল ও সেটিংস', () => {
       const currIdx = getCurrentSwipeIndex();
       if (currIdx !== -1 && currIdx < 2) {
@@ -701,6 +782,8 @@ function SchoolApp() {
   }, []);
 
   const openContactFrom = (origin: 'student' | 'admin') => {
+    fullscreenPausedByHomeRef.current = false;
+    void enterAppFullscreen();
     setContactReturnTo(origin);
     setActiveChatContact(null);
     setActivePage('contact');
@@ -1085,7 +1168,8 @@ function SchoolApp() {
       {(activePage === 'student' ||
         activePage === 'student-quiz' ||
         activePage === 'student-posts' ||
-        activePage === 'student-settings') && (
+        activePage === 'student-settings' ||
+        (activePage === 'contact' && !activeChatContact)) && (
         <FloatingBottomNav
           mode={activePage === 'student-posts' ? 'posts' : 'home'}
           activeKey={
@@ -1095,7 +1179,9 @@ function SchoolApp() {
                 ? 'settings'
                 : activePage === 'student-quiz'
                   ? 'quiz'
-                  : 'home'
+                  : activePage === 'contact'
+                    ? 'contact'
+                    : 'home'
           }
           activeUser={activeUserProfile}
           isDarkTheme={activePage === 'student-posts' && feedTab === 'videos'}
