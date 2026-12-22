@@ -1,14 +1,14 @@
-import type { ClassOption, UserProfileSlotId } from './directory';
+import type { ClassOption } from './directory';
 
 export interface PhotoPost {
   id: string;
-  authorId: UserProfileSlotId;
+  authorId: string;
   authorName: string;
   authorRoll: string;
   authorClass: ClassOption | '';
   caption: string;
   imageDataUrl: string;
-  likedByUserIds: UserProfileSlotId[];
+  likedByUserIds: string[];
   likesCount: number;
   commentsCount: number;
   sharesCount: number;
@@ -19,7 +19,7 @@ export interface PhotoPost {
 export interface PhotoComment {
   id: string;
   postId: string;
-  authorId: UserProfileSlotId;
+  authorId: string;
   authorName: string;
   authorRoll: string;
   authorClass: ClassOption | '';
@@ -29,7 +29,7 @@ export interface PhotoComment {
 
 export interface VideoPost {
   id: string;
-  authorId: UserProfileSlotId;
+  authorId: string;
   authorName: string;
   authorRoll: string;
   authorClass: ClassOption | '';
@@ -37,7 +37,7 @@ export interface VideoPost {
   youtubeUrl: string;
   youtubeVideoId: string;
   isShort: boolean;
-  likedByUserIds: UserProfileSlotId[];
+  likedByUserIds: string[];
   likesCount: number;
   commentsCount: number;
   sharesCount: number;
@@ -48,7 +48,7 @@ export interface VideoPost {
 export interface VideoComment {
   id: string;
   videoId: string;
-  authorId: UserProfileSlotId;
+  authorId: string;
   authorName: string;
   authorRoll: string;
   authorClass: ClassOption | '';

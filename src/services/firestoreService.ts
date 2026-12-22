@@ -22,8 +22,6 @@ import {
   CLASS_OPTIONS,
   MARKSHEET_SUBJECTS,
   STUDENT_CLASS_OPTIONS,
-  USER_PROFILE_SLOTS,
-  createDefaultUserProfiles,
   type ChatMessage,
   type ChatMessageType,
   type ClassOption,
@@ -35,7 +33,6 @@ import {
   type StudentClassOption,
   type SubjectMarks,
   type UserProfile,
-  type UserProfileSlotId,
 } from '../types/directory';
 import type { GalleryImage } from '../types/gallery';
 import {
@@ -1154,33 +1151,36 @@ export async function deleteQuizQuestionFromFirestore(
   }
 }
 
+function isValidFirestoreId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length >= 1 &&
+    value.length <= 128 &&
+    /^[a-zA-Z0-9_-]+$/.test(value)
+  );
+}
+
 export function subscribeUserProfiles(
   onData: (profiles: UserProfile[]) => void,
   onError: (err: Error) => void
 ): () => void {
   const path = 'userProfiles';
-  const q = query(collection(db, path), limit(10));
+  const q = query(collection(db, path), limit(50));
 
   return onSnapshot(
     q,
     (snapshot) => {
-      const defaults = createDefaultUserProfiles();
-      const byId = new Map<UserProfileSlotId, UserProfile>();
-      for (const item of defaults) {
-        byId.set(item.id, item);
-      }
+      const profiles: UserProfile[] = [];
 
       for (const d of snapshot.docs) {
-        const slot = USER_PROFILE_SLOTS.find((s) => s.id === d.id);
-        if (!slot) continue;
+        if (!isValidFirestoreId(d.id)) continue;
         const data = d.data();
         const rawClass = data.className;
         const className: ClassOption | '' =
           rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
 
-        byId.set(slot.id, {
-          id: slot.id,
-          slotNumber: slot.slotNumber,
+        profiles.push({
+          id: d.id,
           name: typeof data.name === 'string' ? data.name : '',
           roll: typeof data.roll === 'string' ? data.roll : '',
           className,
@@ -1197,7 +1197,7 @@ export function subscribeUserProfiles(
         });
       }
 
-      onData(USER_PROFILE_SLOTS.map((s) => byId.get(s.id)!));
+      onData(profiles);
     },
     (error) => {
       try {
@@ -1210,7 +1210,7 @@ export function subscribeUserProfiles(
 }
 
 export async function saveUserProfileToFirestore(params: {
-  id: UserProfileSlotId;
+  id: string;
   name: string;
   roll: string;
   className: ClassOption | '';
@@ -1220,12 +1220,11 @@ export async function saveUserProfileToFirestore(params: {
   motherName: string;
   photoDataUrl: string;
 }): Promise<void> {
-  const slot = USER_PROFILE_SLOTS.find((s) => s.id === params.id);
-  if (!slot) {
-    throw new Error('সঠিক ব্যবহারকারী নির্বাচন করুন।');
+  if (!isValidFirestoreId(params.id)) {
+    throw new Error('প্রোফাইল সংরক্ষণের জন্য প্রথমে লগইন করুন।');
   }
 
-  const path = `userProfiles/${slot.id}`;
+  const path = `userProfiles/${params.id}`;
   const cleanClassName: ClassOption | '' =
     params.className === '' || isValidClassName(params.className)
       ? params.className
@@ -1248,7 +1247,7 @@ export async function saveUserProfileToFirestore(params: {
   };
 
   try {
-    const ref = doc(db, 'userProfiles', slot.id);
+    const ref = doc(db, 'userProfiles', params.id);
     const snap = await getDoc(ref);
     if (snap.exists()) {
       await updateDoc(ref, {
@@ -1257,7 +1256,6 @@ export async function saveUserProfileToFirestore(params: {
       });
     } else {
       await setDoc(ref, {
-        slotNumber: slot.slotNumber,
         ...mutableFields,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1287,8 +1285,7 @@ export function subscribeTodayQuizLeaderboard(
       for (const d of snapshot.docs) {
         const data = d.data();
         if (data.dateKey !== dateKey) continue;
-        const slot = USER_PROFILE_SLOTS.find((s) => s.id === data.userId);
-        if (!slot) continue;
+        if (!isValidFirestoreId(data.userId)) continue;
 
         const rawClass = data.className;
         const className: ClassOption | '' =
@@ -1297,11 +1294,11 @@ export function subscribeTodayQuizLeaderboard(
         items.push({
           id: d.id,
           dateKey,
-          userId: slot.id,
+          userId: data.userId,
           userName:
             typeof data.userName === 'string' && data.userName.trim()
               ? data.userName.trim()
-              : slot.defaultLabel,
+              : 'ব্যবহারকারী',
           userRoll: typeof data.userRoll === 'string' ? data.userRoll : '',
           className,
           score: typeof data.score === 'number' ? data.score : 0,
@@ -1338,7 +1335,7 @@ export function subscribeTodayQuizLeaderboard(
 
 export async function submitQuizLeaderboardScore(params: {
   dateKey: string;
-  userId: UserProfileSlotId;
+  userId: string;
   userName: string;
   userRoll: string;
   className: ClassOption | '';
@@ -1347,18 +1344,20 @@ export async function submitQuizLeaderboardScore(params: {
   correctCount: number;
   wrongCount: number;
 }): Promise<void> {
-  const slot = USER_PROFILE_SLOTS.find((s) => s.id === params.userId);
-  if (!slot || !/^\d{4}-\d{2}-\d{2}$/.test(params.dateKey)) {
+  if (
+    !isValidFirestoreId(params.userId) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(params.dateKey)
+  ) {
     return;
   }
 
-  const entryId = `${params.dateKey}__${slot.id}`;
+  const entryId = `${params.dateKey}__${params.userId}`;
   const path = `quizLeaderboard/${entryId}`;
   const cleanClassName: ClassOption | '' =
     params.className === '' || isValidClassName(params.className)
       ? params.className
       : '';
-  const cleanName = (params.userName.trim() || slot.defaultLabel).slice(0, 100);
+  const cleanName = (params.userName.trim() || 'ব্যবহারকারী').slice(0, 100);
   const cleanRoll = params.userRoll.trim().slice(0, 30);
   const cleanScore = Math.min(10000, Math.max(-5000, Math.round(params.score)));
   const cleanTimeMs = Math.min(
@@ -1381,7 +1380,7 @@ export async function submitQuizLeaderboardScore(params: {
 
     await setDoc(ref, {
       dateKey: params.dateKey,
-      userId: slot.id,
+      userId: params.userId,
       userName: cleanName,
       userRoll: cleanRoll,
       className: cleanClassName,
@@ -1436,13 +1435,6 @@ export async function resetTodayQuizLeaderboardFromFirestore(
   }
 }
 
-function isValidSlotId(value: unknown): value is UserProfileSlotId {
-  return (
-    typeof value === 'string' &&
-    USER_PROFILE_SLOTS.some((slot) => slot.id === value)
-  );
-}
-
 export function subscribePhotoPosts(
   onData: (posts: PhotoPost[]) => void,
   onError: (err: Error) => void
@@ -1456,17 +1448,15 @@ export function subscribePhotoPosts(
       const items: PhotoPost[] = [];
       for (const d of snapshot.docs) {
         const data = d.data();
-        if (!isValidSlotId(data.authorId)) continue;
+        if (!isValidFirestoreId(data.authorId)) continue;
 
         const rawClass = data.authorClass;
         const authorClass: ClassOption | '' =
           rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
 
-        const likedByUserIds: UserProfileSlotId[] = Array.isArray(
-          data.likedByUserIds
-        )
-          ? data.likedByUserIds.filter((id): id is UserProfileSlotId =>
-              isValidSlotId(id)
+        const likedByUserIds: string[] = Array.isArray(data.likedByUserIds)
+          ? data.likedByUserIds.filter((id): id is string =>
+              isValidFirestoreId(id)
             )
           : [];
 
@@ -1510,21 +1500,20 @@ export function subscribePhotoPosts(
 }
 
 export async function createPhotoPostInFirestore(params: {
-  authorId: UserProfileSlotId;
+  authorId: string;
   authorName: string;
   authorRoll: string;
   authorClass: ClassOption | '';
   caption: string;
   imageDataUrl: string;
 }): Promise<string> {
-  const slot = USER_PROFILE_SLOTS.find((s) => s.id === params.authorId);
-  if (!slot) {
-    throw new Error('সঠিক ব্যবহারকারী প্রোফাইল পাওয়া যায়নি।');
+  if (!isValidFirestoreId(params.authorId)) {
+    throw new Error('পোস্ট করতে প্রথমে লগইন করুন।');
   }
 
   const postId = `post-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const path = `photoPosts/${postId}`;
-  const cleanName = (params.authorName.trim() || slot.defaultLabel).slice(0, 100);
+  const cleanName = (params.authorName.trim() || 'ব্যবহারকারী').slice(0, 100);
   const cleanRoll = params.authorRoll.trim().slice(0, 30);
   const cleanClass: ClassOption | '' =
     params.authorClass === '' || isValidClassName(params.authorClass)
@@ -1543,7 +1532,7 @@ export async function createPhotoPostInFirestore(params: {
 
   try {
     await setDoc(doc(db, 'photoPosts', postId), {
-      authorId: slot.id,
+      authorId: params.authorId,
       authorName: cleanName,
       authorRoll: cleanRoll,
       authorClass: cleanClass,
@@ -1564,9 +1553,9 @@ export async function createPhotoPostInFirestore(params: {
 
 export async function togglePhotoPostLikeInFirestore(
   postId: string,
-  userId: UserProfileSlotId
+  userId: string
 ): Promise<void> {
-  if (!isValidSlotId(userId)) return;
+  if (!isValidFirestoreId(userId)) return;
   const path = `photoPosts/${postId}`;
   const postRef = doc(db, 'photoPosts', postId);
 
@@ -1575,18 +1564,16 @@ export async function togglePhotoPostLikeInFirestore(
       const snap = await tx.get(postRef);
       if (!snap.exists()) return;
       const data = snap.data();
-      const currentLikes: UserProfileSlotId[] = Array.isArray(
-        data.likedByUserIds
-      )
-        ? data.likedByUserIds.filter((id): id is UserProfileSlotId =>
-            isValidSlotId(id)
+      const currentLikes: string[] = Array.isArray(data.likedByUserIds)
+        ? data.likedByUserIds.filter((id): id is string =>
+            isValidFirestoreId(id)
           )
         : [];
 
       const exists = currentLikes.includes(userId);
       const nextLikes = exists
         ? currentLikes.filter((id) => id !== userId)
-        : [...currentLikes, userId].slice(0, 5);
+        : [...currentLikes, userId].slice(0, 500);
 
       tx.update(postRef, {
         likedByUserIds: nextLikes,
@@ -1644,7 +1631,7 @@ export function subscribePhotoPostComments(
       const items: PhotoComment[] = [];
       for (const d of snapshot.docs) {
         const data = d.data();
-        if (!isValidSlotId(data.authorId)) continue;
+        if (!isValidFirestoreId(data.authorId)) continue;
         const text = typeof data.text === 'string' ? data.text.trim() : '';
         if (!text) continue;
 
@@ -1682,22 +1669,21 @@ export function subscribePhotoPostComments(
 
 export async function addPhotoCommentToFirestore(params: {
   postId: string;
-  authorId: UserProfileSlotId;
+  authorId: string;
   authorName: string;
   authorRoll: string;
   authorClass: ClassOption | '';
   text: string;
 }): Promise<void> {
-  const slot = USER_PROFILE_SLOTS.find((s) => s.id === params.authorId);
   const cleanText = params.text.trim().slice(0, 500);
-  if (!slot || !cleanText) return;
+  if (!isValidFirestoreId(params.authorId) || !cleanText) return;
 
   const commentId = `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const path = `photoPosts/${params.postId}/comments/${commentId}`;
   const postRef = doc(db, 'photoPosts', params.postId);
   const commentRef = doc(db, 'photoPosts', params.postId, 'comments', commentId);
 
-  const cleanName = (params.authorName.trim() || slot.defaultLabel).slice(0, 100);
+  const cleanName = (params.authorName.trim() || 'ব্যবহারকারী').slice(0, 100);
   const cleanRoll = params.authorRoll.trim().slice(0, 30);
   const cleanClass: ClassOption | '' =
     params.authorClass === '' || isValidClassName(params.authorClass)
@@ -1715,7 +1701,7 @@ export async function addPhotoCommentToFirestore(params: {
 
       tx.set(commentRef, {
         postId: params.postId,
-        authorId: slot.id,
+        authorId: params.authorId,
         authorName: cleanName,
         authorRoll: cleanRoll,
         authorClass: cleanClass,
@@ -1780,7 +1766,7 @@ export function subscribeVideoPosts(
       const items: VideoPost[] = [];
       for (const d of snapshot.docs) {
         const data = d.data();
-        if (!isValidSlotId(data.authorId)) continue;
+        if (!isValidFirestoreId(data.authorId)) continue;
         const youtubeVideoId =
           typeof data.youtubeVideoId === 'string' ? data.youtubeVideoId : '';
         if (!/^[a-zA-Z0-9_-]{11}$/.test(youtubeVideoId)) continue;
@@ -1789,11 +1775,9 @@ export function subscribeVideoPosts(
         const authorClass: ClassOption | '' =
           rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
 
-        const likedByUserIds: UserProfileSlotId[] = Array.isArray(
-          data.likedByUserIds
-        )
-          ? data.likedByUserIds.filter((id): id is UserProfileSlotId =>
-              isValidSlotId(id)
+        const likedByUserIds: string[] = Array.isArray(data.likedByUserIds)
+          ? data.likedByUserIds.filter((id): id is string =>
+              isValidFirestoreId(id)
             )
           : [];
 
@@ -1841,16 +1825,15 @@ export function subscribeVideoPosts(
 }
 
 export async function createVideoPostInFirestore(params: {
-  authorId: UserProfileSlotId;
+  authorId: string;
   authorName: string;
   authorRoll: string;
   authorClass: ClassOption | '';
   title: string;
   youtubeUrl: string;
 }): Promise<string> {
-  const slot = USER_PROFILE_SLOTS.find((s) => s.id === params.authorId);
-  if (!slot) {
-    throw new Error('সঠিক ব্যবহারকারী প্রোফাইল পাওয়া যায়নি।');
+  if (!isValidFirestoreId(params.authorId)) {
+    throw new Error('ভিডিও পোস্ট করতে প্রথমে লগইন করুন।');
   }
 
   const parsed = parseYouTubeUrl(params.youtubeUrl);
@@ -1860,7 +1843,7 @@ export async function createVideoPostInFirestore(params: {
 
   const videoId = `vid-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const path = `videoPosts/${videoId}`;
-  const cleanName = (params.authorName.trim() || slot.defaultLabel).slice(0, 100);
+  const cleanName = (params.authorName.trim() || 'ব্যবহারকারী').slice(0, 100);
   const cleanRoll = params.authorRoll.trim().slice(0, 30);
   const cleanClass: ClassOption | '' =
     params.authorClass === '' || isValidClassName(params.authorClass)
@@ -1870,7 +1853,7 @@ export async function createVideoPostInFirestore(params: {
 
   try {
     await setDoc(doc(db, 'videoPosts', videoId), {
-      authorId: slot.id,
+      authorId: params.authorId,
       authorName: cleanName,
       authorRoll: cleanRoll,
       authorClass: cleanClass,
@@ -1893,9 +1876,9 @@ export async function createVideoPostInFirestore(params: {
 
 export async function toggleVideoPostLikeInFirestore(
   videoId: string,
-  userId: UserProfileSlotId
+  userId: string
 ): Promise<void> {
-  if (!isValidSlotId(userId)) return;
+  if (!isValidFirestoreId(userId)) return;
   const path = `videoPosts/${videoId}`;
   const videoRef = doc(db, 'videoPosts', videoId);
 
@@ -1904,18 +1887,16 @@ export async function toggleVideoPostLikeInFirestore(
       const snap = await tx.get(videoRef);
       if (!snap.exists()) return;
       const data = snap.data();
-      const currentLikes: UserProfileSlotId[] = Array.isArray(
-        data.likedByUserIds
-      )
-        ? data.likedByUserIds.filter((id): id is UserProfileSlotId =>
-            isValidSlotId(id)
+      const currentLikes: string[] = Array.isArray(data.likedByUserIds)
+        ? data.likedByUserIds.filter((id): id is string =>
+            isValidFirestoreId(id)
           )
         : [];
 
       const exists = currentLikes.includes(userId);
       const nextLikes = exists
         ? currentLikes.filter((id) => id !== userId)
-        : [...currentLikes, userId].slice(0, 5);
+        : [...currentLikes, userId].slice(0, 500);
 
       tx.update(videoRef, {
         likedByUserIds: nextLikes,
@@ -1975,7 +1956,7 @@ export function subscribeVideoComments(
       const items: VideoComment[] = [];
       for (const d of snapshot.docs) {
         const data = d.data();
-        if (!isValidSlotId(data.authorId)) continue;
+        if (!isValidFirestoreId(data.authorId)) continue;
         const text = typeof data.text === 'string' ? data.text.trim() : '';
         if (!text) continue;
 
@@ -2013,15 +1994,14 @@ export function subscribeVideoComments(
 
 export async function addVideoCommentToFirestore(params: {
   videoId: string;
-  authorId: UserProfileSlotId;
+  authorId: string;
   authorName: string;
   authorRoll: string;
   authorClass: ClassOption | '';
   text: string;
 }): Promise<void> {
-  const slot = USER_PROFILE_SLOTS.find((s) => s.id === params.authorId);
   const cleanText = params.text.trim().slice(0, 500);
-  if (!slot || !cleanText) return;
+  if (!isValidFirestoreId(params.authorId) || !cleanText) return;
 
   const commentId = `vcmt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const path = `videoPosts/${params.videoId}/comments/${commentId}`;
@@ -2034,7 +2014,7 @@ export async function addVideoCommentToFirestore(params: {
     commentId
   );
 
-  const cleanName = (params.authorName.trim() || slot.defaultLabel).slice(0, 100);
+  const cleanName = (params.authorName.trim() || 'ব্যবহারকারী').slice(0, 100);
   const cleanRoll = params.authorRoll.trim().slice(0, 30);
   const cleanClass: ClassOption | '' =
     params.authorClass === '' || isValidClassName(params.authorClass)
@@ -2052,7 +2032,7 @@ export async function addVideoCommentToFirestore(params: {
 
       tx.set(commentRef, {
         videoId: params.videoId,
-        authorId: slot.id,
+        authorId: params.authorId,
         authorName: cleanName,
         authorRoll: cleanRoll,
         authorClass: cleanClass,

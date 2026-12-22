@@ -5,16 +5,13 @@ import {
   getUserProfileDisplayName,
   type ClassOption,
   type UserProfile,
-  type UserProfileSlotId,
 } from '../types/directory';
-import { toBengaliDigits } from '../utils/bengali';
 import { compressAvatarImage } from '../utils/chatMedia';
 
 interface UserSettingsViewProps {
-  profiles: UserProfile[];
-  activeUserId: UserProfileSlotId;
+  activeUser: UserProfile;
   onSaveProfile: (params: {
-    id: UserProfileSlotId;
+    id: string;
     name: string;
     roll: string;
     className: ClassOption | '';
@@ -27,12 +24,10 @@ interface UserSettingsViewProps {
 }
 
 export default function UserSettingsView({
-  profiles,
-  activeUserId,
+  activeUser,
   onSaveProfile,
 }: UserSettingsViewProps) {
-  const selectedProfile =
-    profiles.find((p) => p.id === activeUserId) ?? profiles[0];
+  const selectedProfile = activeUser;
 
   const [name, setName] = useState(selectedProfile?.name ?? '');
   const [roll, setRoll] = useState(selectedProfile?.roll ?? '');
@@ -182,7 +177,7 @@ export default function UserSettingsView({
 
           <div className="flex flex-col gap-1.5">
             <span className="text-sm font-semibold text-slate-900">
-              ব্যবহারকারী {toBengaliDigits(selectedProfile.slotNumber)} এর তথ্য
+              প্রোফাইল তথ্য
             </span>
             <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 w-fit cursor-pointer">
               <Camera className="w-3.5 h-3.5" aria-hidden="true" />

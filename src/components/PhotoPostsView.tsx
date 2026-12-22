@@ -26,9 +26,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  getAvatarColorClass,
   getUserProfileDisplayName,
   type UserProfile,
-  type UserProfileSlotId,
 } from '../types/directory';
 import type {
   PhotoComment,
@@ -56,28 +56,25 @@ interface PhotoPostsViewProps {
   activeUser: UserProfile;
   profiles: UserProfile[];
   onCreatePost: (params: {
-    authorId: UserProfileSlotId;
+    authorId: string;
     authorName: string;
     authorRoll: string;
     authorClass: UserProfile['className'];
     caption: string;
     imageDataUrl: string;
   }) => Promise<string>;
-  onToggleLike: (postId: string, userId: UserProfileSlotId) => Promise<void>;
+  onToggleLike: (postId: string, userId: string) => Promise<void>;
   onSharePost: (postId: string) => Promise<void>;
   onDeletePost: (postId: string) => Promise<void>;
   onCreateVideo: (params: {
-    authorId: UserProfileSlotId;
+    authorId: string;
     authorName: string;
     authorRoll: string;
     authorClass: UserProfile['className'];
     title: string;
     youtubeUrl: string;
   }) => Promise<string>;
-  onToggleVideoLike: (
-    videoId: string,
-    userId: UserProfileSlotId
-  ) => Promise<void>;
+  onToggleVideoLike: (videoId: string, userId: string) => Promise<void>;
   onShareVideo: (videoId: string) => Promise<void>;
   onDeleteVideo: (videoId: string) => Promise<void>;
   onError: (err: Error) => void;
@@ -87,14 +84,6 @@ interface PhotoPostsViewProps {
   onFeedScroll?: (direction: 'up' | 'down') => void;
   onOverlayChange?: (isOpen: boolean) => void;
 }
-
-const SLOT_AVATAR_STYLES: Record<string, string> = {
-  'user-1': 'bg-sky-600 text-white',
-  'user-2': 'bg-emerald-600 text-white',
-  'user-3': 'bg-violet-600 text-white',
-  'user-4': 'bg-amber-600 text-white',
-  'user-5': 'bg-rose-600 text-white',
-};
 
 const YOUTUBE_ID_PATTERN = /^[a-zA-Z0-9_-]{11}$/;
 
@@ -283,7 +272,7 @@ function PhotoCommentsSheet({
             ) : (
               <span
                 className={`w-9 h-9 rounded-full text-xs font-bold flex items-center justify-center ring-2 ring-white/25 shrink-0 ${
-                  SLOT_AVATAR_STYLES[post.authorId] ?? 'bg-slate-700 text-white'
+                  getAvatarColorClass(post.authorId)
                 }`}
               >
                 {postAuthorName.charAt(0)}
@@ -445,8 +434,7 @@ function PhotoCommentsSheet({
                   ) : (
                     <span
                       className={`w-8 h-8 rounded-full text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 ${
-                        SLOT_AVATAR_STYLES[comment.authorId] ??
-                        'bg-slate-800 text-white'
+                        getAvatarColorClass(comment.authorId)
                       }`}
                     >
                       {authorName.charAt(0)}
@@ -500,7 +488,7 @@ function PhotoCommentsSheet({
           ) : (
             <span
               className={`w-9 h-9 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${
-                SLOT_AVATAR_STYLES[activeUser.id] ?? 'bg-slate-800 text-white'
+                getAvatarColorClass(activeUser.id)
               }`}
             >
               {activeName.charAt(0)}
@@ -689,8 +677,7 @@ function VideoCommentsDrawer({
                   ) : (
                     <span
                       className={`w-8 h-8 rounded-full text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 ${
-                        SLOT_AVATAR_STYLES[comment.authorId] ??
-                        'bg-slate-800 text-white'
+                        getAvatarColorClass(comment.authorId)
                       }`}
                     >
                       {authorName.charAt(0)}
@@ -743,7 +730,7 @@ function VideoCommentsDrawer({
           ) : (
             <span
               className={`w-8 h-8 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${
-                SLOT_AVATAR_STYLES[activeUser.id] ?? 'bg-slate-800 text-white'
+                getAvatarColorClass(activeUser.id)
               }`}
             >
               {activeName.charAt(0)}
@@ -1653,8 +1640,7 @@ export default function PhotoPostsView({
             ) : (
               <span
                 className={`w-10 h-10 rounded-full text-sm font-bold flex items-center justify-center shrink-0 ${
-                  SLOT_AVATAR_STYLES[activeUser.id] ??
-                  'bg-slate-800 text-white'
+                  getAvatarColorClass(activeUser.id)
                 }`}
               >
                 {activeName.charAt(0)}
@@ -1717,9 +1703,12 @@ export default function PhotoPostsView({
                       ? matchedAuthor.photoDataUrl.trim()
                       : '';
 
-                  const isLiked = post.likedByUserIds.includes(activeUser.id);
+                  const isLiked =
+                    Boolean(activeUser.id) &&
+                    post.likedByUserIds.includes(activeUser.id);
                   const isCommentsOpen = activeCommentPostId === post.id;
-                  const isOwnPost = post.authorId === activeUser.id;
+                  const isOwnPost =
+                    Boolean(activeUser.id) && post.authorId === activeUser.id;
                   const shareToast = shareToastByKey[instanceKey];
 
                   const metaParts = [
@@ -1746,8 +1735,7 @@ export default function PhotoPostsView({
                           ) : (
                             <span
                               className={`w-11 h-11 rounded-full text-sm font-bold flex items-center justify-center ring-2 ring-slate-200 shrink-0 ${
-                                SLOT_AVATAR_STYLES[post.authorId] ??
-                                'bg-slate-800 text-white'
+                                getAvatarColorClass(post.authorId)
                               }`}
                             >
                               {authorName.charAt(0)}
@@ -2177,8 +2165,7 @@ export default function PhotoPostsView({
                           ) : (
                             <span
                               className={`w-10 h-10 rounded-full text-sm font-bold flex items-center justify-center ring-2 ring-white/40 shrink-0 ${
-                                SLOT_AVATAR_STYLES[video.authorId] ??
-                                'bg-slate-800 text-white'
+                                getAvatarColorClass(video.authorId)
                               }`}
                             >
                               {authorName.charAt(0)}

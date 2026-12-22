@@ -509,12 +509,9 @@
     },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "One of the 5 selectable user profiles on the Home Page with customizable name, roll, class, and details.",
+      "description": "Authenticated user profile keyed by normalized phone user ID.",
       "type": "object",
       "properties": {
-        "slotNumber": {
-          "type": "number"
-        },
         "name": {
           "type": "string",
           "maxLength": 100
@@ -557,7 +554,6 @@
         }
       },
       "required": [
-        "slotNumber",
         "name",
         "roll",
         "className",
@@ -583,8 +579,8 @@
         },
         "userId": {
           "type": "string",
-          "enum": ["user-1", "user-2", "user-3", "user-4", "user-5"],
-          "maxLength": 20
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
         },
         "userName": {
           "type": "string",
@@ -641,8 +637,8 @@
       "properties": {
         "authorId": {
           "type": "string",
-          "enum": ["user-1", "user-2", "user-3", "user-4", "user-5"],
-          "maxLength": 20
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
         },
         "authorName": {
           "type": "string",
@@ -668,7 +664,7 @@
         },
         "likedByUserIds": {
           "type": "array",
-          "description": "Bounded list of up to 5 user profile slot IDs who liked the post."
+          "description": "Bounded list of up to 500 user IDs who liked the post."
         },
         "likesCount": {
           "type": "number"
@@ -715,8 +711,8 @@
         },
         "authorId": {
           "type": "string",
-          "enum": ["user-1", "user-2", "user-3", "user-4", "user-5"],
-          "maxLength": 20
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
         },
         "authorName": {
           "type": "string",
@@ -758,8 +754,8 @@
       "properties": {
         "authorId": {
           "type": "string",
-          "enum": ["user-1", "user-2", "user-3", "user-4", "user-5"],
-          "maxLength": 20
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
         },
         "authorName": {
           "type": "string",
@@ -794,7 +790,7 @@
         },
         "likedByUserIds": {
           "type": "array",
-          "description": "Bounded list of up to 5 user profile slot IDs who liked the video."
+          "description": "Bounded list of up to 500 user IDs who liked the video."
         },
         "likesCount": {
           "type": "number"
@@ -842,8 +838,8 @@
         },
         "authorId": {
           "type": "string",
-          "enum": ["user-1", "user-2", "user-3", "user-4", "user-5"],
-          "maxLength": 20
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
         },
         "authorName": {
           "type": "string",
@@ -945,7 +941,7 @@
     },
     "/userProfiles/{profileId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "The 5 selectable user profile slots shown at the bottom of the Home Page."
+      "description": "Authenticated user profile documents keyed by user ID."
     },
     "/quizLeaderboard/{entryId}": {
       "schema": { "$ref": "#/entities/QuizLeaderboardEntry" },

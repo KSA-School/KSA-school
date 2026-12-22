@@ -1,4 +1,4 @@
-import type { ClassOption, UserProfileSlotId } from './directory';
+import type { ClassOption } from './directory';
 
 export type QuizOptionIndex = 0 | 1 | 2 | 3;
 
@@ -160,7 +160,7 @@ export function getQuizAnswerWordSlots(
 export interface QuizLeaderboardEntry {
   id: string;
   dateKey: string;
-  userId: UserProfileSlotId;
+  userId: string;
   userName: string;
   userRoll: string;
   className: ClassOption | '';

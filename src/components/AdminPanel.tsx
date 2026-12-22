@@ -8,18 +8,14 @@ import {
   Sparkles,
   Trophy,
   UserPlus,
-  Users,
 } from 'lucide-react';
-import {
-  getUserProfileDisplayName,
-  type DirectoryEntry,
-  type Marksheet,
-  type StudentClassOption,
-  type SubjectMarks,
-  type UserProfile,
-  type UserProfileSlotId,
+import type {
+  DirectoryEntry,
+  Marksheet,
+  StudentClassOption,
+  SubjectMarks,
+  UserProfile,
 } from '../types/directory';
-import { toBengaliDigits } from '../utils/bengali';
 import type { GalleryImage } from '../types/gallery';
 import type { PhotoPost, VideoPost } from '../types/posts';
 import type {
@@ -53,13 +49,10 @@ interface AdminPanelProps {
   ) => Promise<void>;
   onRemoveImage: (id: string) => Promise<void>;
   activeUser: UserProfile;
-  profiles: UserProfile[];
-  activeUserId: UserProfileSlotId;
-  onSelectUser: (id: UserProfileSlotId) => void;
   photoPosts: PhotoPost[];
   videoPosts: VideoPost[];
   onCreatePost: (params: {
-    authorId: UserProfileSlotId;
+    authorId: string;
     authorName: string;
     authorRoll: string;
     authorClass: UserProfile['className'];
@@ -68,7 +61,7 @@ interface AdminPanelProps {
   }) => Promise<string>;
   onDeletePost: (postId: string) => Promise<void>;
   onCreateVideo: (params: {
-    authorId: UserProfileSlotId;
+    authorId: string;
     authorName: string;
     authorRoll: string;
     authorClass: UserProfile['className'];
@@ -117,9 +110,6 @@ export default function AdminPanel({
   onAddImages,
   onRemoveImage,
   activeUser,
-  profiles,
-  activeUserId,
-  onSelectUser,
   photoPosts,
   videoPosts,
   onCreatePost,
@@ -373,83 +363,6 @@ export default function AdminPanel({
               শিক্ষার্থী প্যানেল
             </span>
           </button>
-        </div>
-
-        {/* Admin-only User Preview / Test Switcher */}
-        <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 sm:p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-9 h-9 shrink-0 rounded-xl bg-slate-900 text-white flex items-center justify-center">
-                <Users className="w-4 h-4" aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-slate-900 leading-snug">
-                  ইউজার প্রিভিউ / টেস্ট মোড
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  শুধু এডমিনের জন্য — সিলেক্ট করে অন্য ইউজারের সুবিধা চেক করুন
-                </div>
-              </div>
-            </div>
-            <span className="text-[11px] font-semibold text-slate-800 bg-white border border-slate-200 rounded-lg px-2.5 py-1 tabular-nums">
-              {getUserProfileDisplayName(activeUser)}
-              {activeUser.roll ? ` · রোল ${activeUser.roll}` : ''}
-              {activeUser.className ? ` · ${activeUser.className}` : ''}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
-            {profiles.map((profile, idx) => {
-              const isActive = profile.id === activeUserId;
-              const displayName = getUserProfileDisplayName(profile);
-              const avatarColors = [
-                'bg-sky-600 text-white',
-                'bg-emerald-600 text-white',
-                'bg-violet-600 text-white',
-                'bg-amber-600 text-white',
-                'bg-rose-600 text-white',
-              ];
-              const avatarStyle = avatarColors[idx % avatarColors.length];
-              const avatarLetter = profile.name.trim()
-                ? profile.name.trim().charAt(0)
-                : toBengaliDigits(profile.slotNumber);
-
-              return (
-                <button
-                  key={profile.id}
-                  type="button"
-                  onClick={() => onSelectUser(profile.id)}
-                  aria-pressed={isActive}
-                  aria-label={`${displayName} হিসেবে টেস্ট করুন`}
-                  className={`flex flex-col items-center justify-center gap-1 px-1 py-2 rounded-xl border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 ${
-                    isActive
-                      ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 hover:border-slate-300'
-                  }`}
-                >
-                  {profile.photoDataUrl ? (
-                    <img
-                      src={profile.photoDataUrl}
-                      alt={displayName}
-                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover border border-white/40 shrink-0"
-                    />
-                  ) : (
-                    <span
-                      className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full text-xs sm:text-sm font-bold flex items-center justify-center shrink-0 ${
-                        isActive ? 'bg-white text-slate-900' : avatarStyle
-                      }`}
-                    >
-                      {avatarLetter}
-                    </span>
-                  )}
-
-                  <span className="text-[11px] font-semibold truncate max-w-full leading-tight">
-                    {displayName}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
         </div>
       </div>
     </section>

@@ -69,8 +69,8 @@ import {
   type AiHomeConfig,
 } from './types/ai';
 import {
-  USER_PROFILE_SLOTS,
-  createDefaultUserProfiles,
+  createEmptyUserProfile,
+  phoneToUserId,
   type ClassOption,
   type ContactEntry,
   type DirectoryEntry,
@@ -78,8 +78,8 @@ import {
   type StudentClassOption,
   type SubjectMarks,
   type UserProfile,
-  type UserProfileSlotId,
 } from './types/directory';
+import { toLocalBangladeshiPhone } from './utils/bengali';
 import type { GalleryImage } from './types/gallery';
 import type { PhotoPost, VideoPost } from './types/posts';
 import {
@@ -97,20 +97,6 @@ type PageView =
   | 'student-posts'
   | 'student-settings'
   | 'ai-chat';
-
-const ACTIVE_USER_STORAGE_KEY = 'ksa_active_user_slot';
-
-function readStoredActiveUserId(): UserProfileSlotId {
-  try {
-    const raw = window.localStorage.getItem(ACTIVE_USER_STORAGE_KEY);
-    if (USER_PROFILE_SLOTS.some((s) => s.id === raw)) {
-      return raw as UserProfileSlotId;
-    }
-  } catch {
-    // Ignore storage read errors
-  }
-  return 'user-1';
-}
 
 async function enterAppFullscreen(): Promise<void> {
   if (typeof document === 'undefined') return;
@@ -507,12 +493,7 @@ function SchoolApp() {
   const [aiHomeConfig, setAiHomeConfig] = useState<AiHomeConfig>(
     DEFAULT_AI_HOME_CONFIG
   );
-  const [userProfiles, setUserProfiles] = useState<UserProfile[]>(() =>
-    createDefaultUserProfiles()
-  );
-  const [activeUserId, setActiveUserId] = useState<UserProfileSlotId>(() =>
-    readStoredActiveUserId()
-  );
+  const [userProfiles, setUserProfiles] = useState<UserProfile[]>([]);
   const [runtimeError, setRuntimeError] = useState<Error | null>(null);
 
   const menuContainerRef = useRef<HTMLDivElement>(null);
@@ -606,14 +587,22 @@ function SchoolApp() {
     needsAiConfig,
   ]);
 
-  // Tiny core listener (5 profile docs) always active for active-user identity & avatars
+  const needsUserProfiles =
+    Boolean(authSession) ||
+    loadedSlices.quiz ||
+    loadedSlices.photoPosts ||
+    loadedSlices.videoPosts ||
+    activePage === 'student-settings' ||
+    activePage === 'admin';
+
   useEffect(() => {
+    if (!needsUserProfiles) return;
     const unsubUserProfiles = subscribeUserProfiles(
       setUserProfiles,
       setRuntimeError
     );
     return () => unsubUserProfiles();
-  }, []);
+  }, [needsUserProfiles]);
 
   useEffect(() => {
     if (!loadedSlices.gallery) return;
@@ -1115,17 +1104,8 @@ function SchoolApp() {
     await resetQuizLeaderboardEntryFromFirestore(entryId);
   };
 
-  const handleSelectUser = (id: UserProfileSlotId) => {
-    setActiveUserId(id);
-    try {
-      window.localStorage.setItem(ACTIVE_USER_STORAGE_KEY, id);
-    } catch {
-      // Ignore storage write errors
-    }
-  };
-
   const handleSaveUserProfile = async (params: {
-    id: UserProfileSlotId;
+    id: string;
     name: string;
     roll: string;
     className: ClassOption | '';
@@ -1138,8 +1118,16 @@ function SchoolApp() {
     await saveUserProfileToFirestore(params);
   };
 
+  const activeUserId = authSession
+    ? phoneToUserId(authSession.user.phoneE164)
+    : '';
+  const activeUserMobile = authSession
+    ? toLocalBangladeshiPhone(authSession.user.phoneE164)
+    : '';
   const activeUserProfile =
-    userProfiles.find((p) => p.id === activeUserId) ?? userProfiles[0];
+    (activeUserId
+      ? userProfiles.find((p) => p.id === activeUserId)
+      : undefined) ?? createEmptyUserProfile(activeUserId, activeUserMobile);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900 pb-[var(--app-keyboard-inset,0px)]">
@@ -1315,8 +1303,7 @@ function SchoolApp() {
         {activePage === 'student-settings' && (
           <div className="flex-1 w-full pb-24">
             <UserSettingsView
-              profiles={userProfiles}
-              activeUserId={activeUserId}
+              activeUser={activeUserProfile}
               onSaveProfile={handleSaveUserProfile}
             />
           </div>
@@ -1330,9 +1317,6 @@ function SchoolApp() {
               onAddImages={handleAddImages}
               onRemoveImage={handleRemoveImage}
               activeUser={activeUserProfile}
-              profiles={userProfiles}
-              activeUserId={activeUserId}
-              onSelectUser={handleSelectUser}
               photoPosts={photoPosts}
               videoPosts={videoPosts}
               onCreatePost={createPhotoPostInFirestore}

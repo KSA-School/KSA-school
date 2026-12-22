@@ -20,7 +20,6 @@ import {
 import {
   getUserProfileDisplayName,
   type UserProfile,
-  type UserProfileSlotId,
 } from '../types/directory';
 import type { GalleryImage } from '../types/gallery';
 import type { PhotoPost, VideoPost } from '../types/posts';
@@ -41,7 +40,7 @@ interface GalleryUploadViewProps {
   photoPosts: PhotoPost[];
   videoPosts: VideoPost[];
   onCreatePost: (params: {
-    authorId: UserProfileSlotId;
+    authorId: string;
     authorName: string;
     authorRoll: string;
     authorClass: UserProfile['className'];
@@ -50,7 +49,7 @@ interface GalleryUploadViewProps {
   }) => Promise<string>;
   onDeletePost: (postId: string) => Promise<void>;
   onCreateVideo: (params: {
-    authorId: UserProfileSlotId;
+    authorId: string;
     authorName: string;
     authorRoll: string;
     authorClass: UserProfile['className'];

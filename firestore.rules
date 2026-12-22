@@ -239,22 +239,17 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidProfileSlotId(profileId) {
-      return profileId in ['user-1', 'user-2', 'user-3', 'user-4', 'user-5'];
-    }
-
     function isValidUserProfile(data) {
       return data.keys().hasAll([
-          'slotNumber', 'name', 'roll', 'className', 'memberId',
+          'name', 'roll', 'className', 'memberId',
           'mobile', 'fatherName', 'motherName', 'photoDataUrl',
           'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'slotNumber', 'name', 'roll', 'className', 'memberId',
+          'name', 'roll', 'className', 'memberId',
           'mobile', 'fatherName', 'motherName', 'photoDataUrl',
           'createdAt', 'updatedAt'
         ]) &&
-        data.slotNumber is number && data.slotNumber in [1, 2, 3, 4, 5] &&
         data.name is string && data.name.size() <= 100 &&
         data.roll is string && data.roll.size() <= 30 &&
         (data.className == '' || isValidClassName(data.className)) &&
@@ -279,7 +274,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
-        isValidProfileSlotId(data.userId) &&
+        isValidId(data.userId) &&
         data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100 &&
         data.userRoll is string && data.userRoll.size() <= 30 &&
         (data.className == '' || isValidClassName(data.className)) &&
@@ -432,15 +427,14 @@ service cloud.firestore {
     }
 
     match /userProfiles/{profileId} {
-      allow get: if isValidProfileSlotId(profileId);
-      allow list: if request.query.limit != null && request.query.limit <= 10;
-      allow create: if isValidProfileSlotId(profileId) &&
+      allow get: if isValidId(profileId);
+      allow list: if request.query.limit != null && request.query.limit <= 50;
+      allow create: if isValidId(profileId) &&
         isValidUserProfile(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isValidProfileSlotId(profileId) &&
+      allow update: if isValidId(profileId) &&
         isValidUserProfile(incoming()) &&
-        incoming().slotNumber == existing().slotNumber &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
@@ -475,7 +469,7 @@ service cloud.firestore {
           'likesCount', 'commentsCount', 'sharesCount',
           'createdAt', 'updatedAt'
         ]) &&
-        isValidProfileSlotId(data.authorId) &&
+        isValidId(data.authorId) &&
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
         data.authorRoll is string && data.authorRoll.size() <= 30 &&
         (data.authorClass == '' || isValidClassName(data.authorClass)) &&
@@ -483,9 +477,9 @@ service cloud.firestore {
         data.imageDataUrl is string && data.imageDataUrl.size() <= 750000 &&
         (data.caption.size() >= 1 || data.imageDataUrl.size() >= 20) &&
         data.likedByUserIds is list &&
-        data.likedByUserIds.size() <= 5 &&
-        data.likedByUserIds.hasOnly(['user-1', 'user-2', 'user-3', 'user-4', 'user-5']) &&
-        data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 5 &&
+        data.likedByUserIds.size() <= 500 &&
+        (data.likedByUserIds.size() == 0 || (data.likedByUserIds[0] is string && data.likedByUserIds[0].size() >= 1 && data.likedByUserIds[0].size() <= 128)) &&
+        data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 500 &&
         data.likesCount == data.likedByUserIds.size() &&
         data.commentsCount is number && data.commentsCount >= 0 && data.commentsCount <= 100000 &&
         data.sharesCount is number && data.sharesCount >= 0 && data.sharesCount <= 100000 &&
@@ -503,7 +497,7 @@ service cloud.firestore {
           'text', 'createdAt'
         ]) &&
         isValidId(data.postId) &&
-        isValidProfileSlotId(data.authorId) &&
+        isValidId(data.authorId) &&
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
         data.authorRoll is string && data.authorRoll.size() <= 30 &&
         (data.authorClass == '' || isValidClassName(data.authorClass)) &&
@@ -574,7 +568,7 @@ service cloud.firestore {
           'likedByUserIds', 'likesCount', 'commentsCount', 'sharesCount',
           'createdAt', 'updatedAt'
         ]) &&
-        isValidProfileSlotId(data.authorId) &&
+        isValidId(data.authorId) &&
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
         data.authorRoll is string && data.authorRoll.size() <= 30 &&
         (data.authorClass == '' || isValidClassName(data.authorClass)) &&
@@ -583,9 +577,9 @@ service cloud.firestore {
         data.youtubeVideoId is string && data.youtubeVideoId.size() == 11 && data.youtubeVideoId.matches('^[a-zA-Z0-9_\\-]{11}$') &&
         data.isShort is bool &&
         data.likedByUserIds is list &&
-        data.likedByUserIds.size() <= 5 &&
-        data.likedByUserIds.hasOnly(['user-1', 'user-2', 'user-3', 'user-4', 'user-5']) &&
-        data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 5 &&
+        data.likedByUserIds.size() <= 500 &&
+        (data.likedByUserIds.size() == 0 || (data.likedByUserIds[0] is string && data.likedByUserIds[0].size() >= 1 && data.likedByUserIds[0].size() <= 128)) &&
+        data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 500 &&
         data.likesCount == data.likedByUserIds.size() &&
         (!('commentsCount' in data) || (data.commentsCount is number && data.commentsCount >= 0 && data.commentsCount <= 100000)) &&
         data.sharesCount is number && data.sharesCount >= 0 && data.sharesCount <= 100000 &&
@@ -603,7 +597,7 @@ service cloud.firestore {
           'text', 'createdAt'
         ]) &&
         isValidId(data.videoId) &&
-        isValidProfileSlotId(data.authorId) &&
+        isValidId(data.authorId) &&
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
         data.authorRoll is string && data.authorRoll.size() <= 30 &&
         (data.authorClass == '' || isValidClassName(data.authorClass)) &&

@@ -17,10 +17,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  getAvatarColorClass,
   getUserProfileDisplayName,
   type ClassOption,
   type UserProfile,
-  type UserProfileSlotId,
 } from '../types/directory';
 import {
   QUIZ_OPTION_LABELS,
@@ -51,7 +51,7 @@ interface QuizPlayViewProps {
   todayDateKey: string;
   onSubmitLeaderboardScore: (params: {
     dateKey: string;
-    userId: UserProfileSlotId;
+    userId: string;
     userName: string;
     userRoll: string;
     className: ClassOption | '';
@@ -89,14 +89,6 @@ function formatDurationBn(ms: number): string {
     String(secs).padStart(2, '0')
   )}.${toBengaliDigits(tenths)} সে`;
 }
-
-const PROFILE_FALLBACK_AVATARS: Record<string, string> = {
-  'user-1': 'bg-sky-600 text-white',
-  'user-2': 'bg-emerald-600 text-white',
-  'user-3': 'bg-violet-600 text-white',
-  'user-4': 'bg-amber-600 text-white',
-  'user-5': 'bg-rose-600 text-white',
-};
 
 function getPodiumTheme(rank: number) {
   if (rank === 1) {
@@ -948,9 +940,9 @@ export default function QuizPlayView({
                   const isActiveUser = activeUser?.id === entry.userId;
                   const { displayName, displayRoll, displayClass, photoUrl } =
                     resolvePlayerMeta(entry);
-                  const fallbackAvatarStyle =
-                    PROFILE_FALLBACK_AVATARS[entry.userId] ??
-                    'bg-slate-800 text-white';
+                  const fallbackAvatarStyle = getAvatarColorClass(
+                    entry.userId
+                  );
 
                   return (
                     <article
@@ -1056,8 +1048,9 @@ export default function QuizPlayView({
               ) : (
                 <span
                   className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${
-                    (activeUser && PROFILE_FALLBACK_AVATARS[activeUser.id]) ||
-                    'bg-slate-800 text-white'
+                    activeUser
+                      ? getAvatarColorClass(activeUser.id)
+                      : 'bg-slate-800 text-white'
                   }`}
                 >
                   {activePlayerName.charAt(0)}

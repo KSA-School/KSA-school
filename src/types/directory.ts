@@ -138,19 +138,8 @@ export interface ChatMessage {
   createdAt: number;
 }
 
-export const USER_PROFILE_SLOTS = [
-  { id: 'user-1', slotNumber: 1, defaultLabel: 'ব্যবহারকারী ১', shortLabel: '১' },
-  { id: 'user-2', slotNumber: 2, defaultLabel: 'ব্যবহারকারী ২', shortLabel: '২' },
-  { id: 'user-3', slotNumber: 3, defaultLabel: 'ব্যবহারকারী ৩', shortLabel: '৩' },
-  { id: 'user-4', slotNumber: 4, defaultLabel: 'ব্যবহারকারী ৪', shortLabel: '৪' },
-  { id: 'user-5', slotNumber: 5, defaultLabel: 'ব্যবহারকারী ৫', shortLabel: '৫' },
-] as const;
-
-export type UserProfileSlotId = (typeof USER_PROFILE_SLOTS)[number]['id'];
-
 export interface UserProfile {
-  id: UserProfileSlotId;
-  slotNumber: 1 | 2 | 3 | 4 | 5;
+  id: string;
   name: string;
   roll: string;
   className: ClassOption | '';
@@ -163,27 +152,51 @@ export interface UserProfile {
   updatedAt: number;
 }
 
-export function createDefaultUserProfiles(): UserProfile[] {
-  return USER_PROFILE_SLOTS.map((slot) => ({
-    id: slot.id,
-    slotNumber: slot.slotNumber,
+const AVATAR_COLOR_PALETTE = [
+  'bg-sky-600 text-white',
+  'bg-emerald-600 text-white',
+  'bg-violet-600 text-white',
+  'bg-amber-600 text-white',
+  'bg-rose-600 text-white',
+  'bg-indigo-600 text-white',
+  'bg-teal-600 text-white',
+] as const;
+
+export function phoneToUserId(phoneE164: string): string {
+  const digits = phoneE164.replace(/\D/g, '');
+  return digits ? `u_${digits}` : '';
+}
+
+export function getAvatarColorClass(id: string): string {
+  if (!id) return 'bg-slate-800 text-white';
+  let hash = 0;
+  for (let i = 0; i < id.length; i += 1) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_COLOR_PALETTE[hash % AVATAR_COLOR_PALETTE.length];
+}
+
+export function createEmptyUserProfile(id = '', mobile = ''): UserProfile {
+  return {
+    id,
     name: '',
     roll: '',
     className: '',
     memberId: '',
-    mobile: '',
+    mobile,
     fatherName: '',
     motherName: '',
     photoDataUrl: '',
     createdAt: 0,
     updatedAt: 0,
-  }));
+  };
 }
 
 export function getUserProfileDisplayName(profile: UserProfile): string {
-  const clean = profile.name.trim();
-  if (clean) return clean;
-  const slot = USER_PROFILE_SLOTS.find((s) => s.id === profile.id);
-  return slot ? slot.defaultLabel : 'ব্যবহারকারী';
+  const cleanName = profile.name.trim();
+  if (cleanName) return cleanName;
+  const cleanMobile = profile.mobile.trim();
+  if (cleanMobile) return cleanMobile;
+  return 'ব্যবহারকারী';
 }
 
