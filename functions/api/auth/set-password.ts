@@ -1,6 +1,9 @@
 import {
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
+  SESSION_COOKIE_MAX_AGE_SEC,
+  buildSessionCookie,
+  generateRandomToken,
   getKv,
   getSessionSecret,
   hashSecret,
@@ -88,17 +91,29 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
   }
 
   const now = Date.now();
+  const sessionId = generateRandomToken(24);
   const user: StoredUser = {
     phoneE164: setup.phoneE164,
     passwordHash: await hashSecret(password),
+    activeSessionId: sessionId,
     createdAt,
     updatedAt: now,
   };
   await kv.put(userKey, JSON.stringify(user));
 
-  const token = await signSessionToken(setup.phoneE164, secret);
-  return jsonResponse({
-    token,
-    user: { phoneE164: setup.phoneE164 },
-  });
+  const token = await signSessionToken(setup.phoneE164, sessionId, secret);
+  return jsonResponse(
+    {
+      token,
+      user: { phoneE164: setup.phoneE164 },
+    },
+    200,
+    {
+      'Set-Cookie': buildSessionCookie(
+        token,
+        context.request,
+        SESSION_COOKIE_MAX_AGE_SEC
+      ),
+    }
+  );
 }

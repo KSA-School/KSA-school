@@ -23,6 +23,7 @@ export interface PagesContext {
 export interface StoredUser {
   phoneE164: string;
   passwordHash: string;
+  activeSessionId?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -50,7 +51,10 @@ export const OTP_TTL_SEC = 5 * 60;
 export const OTP_COOLDOWN_SEC = 60;
 export const OTP_MAX_ATTEMPTS = 5;
 export const SETUP_TOKEN_TTL_SEC = 5 * 60;
-export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Browsers cap persistent cookies at 400 days; renewed on every /api/auth/me check.
+// Actual invalidation happens when a newer login replaces activeSessionId or on logout.
+export const SESSION_COOKIE_MAX_AGE_SEC = 400 * 24 * 60 * 60;
+export const SESSION_COOKIE_NAME = 'ksa_session';
 export const MIN_PASSWORD_LENGTH = 4;
 export const MAX_PASSWORD_LENGTH = 128;
 
@@ -59,14 +63,84 @@ const PBKDF2_ITERATIONS = 100000;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-export function jsonResponse(body: unknown, status = 200): Response {
+export function jsonResponse(
+  body: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>
+): Response {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...(extraHeaders ?? {}),
+  };
   return new Response(JSON.stringify(body), {
     status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-    },
+    headers,
   });
+}
+
+function isHttpsRequest(request: Request): boolean {
+  const forwarded = request.headers.get('X-Forwarded-Proto');
+  if (forwarded && forwarded.split(',')[0].trim() === 'https') {
+    return true;
+  }
+  try {
+    return new URL(request.url).protocol === 'https:';
+  } catch {
+    return true;
+  }
+}
+
+export function buildSessionCookie(
+  token: string,
+  request: Request,
+  maxAgeSec: number
+): string {
+  const base = `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${maxAgeSec}`;
+  if (isHttpsRequest(request)) {
+    return `${base}; Secure; SameSite=None; Partitioned`;
+  }
+  return `${base}; SameSite=Strict`;
+}
+
+export function parseCookieHeader(
+  cookieHeader: string | null,
+  name: string
+): string | null {
+  if (!cookieHeader) return null;
+  const pairs = cookieHeader.split(';');
+  for (const pair of pairs) {
+    const eqIdx = pair.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = pair.slice(0, eqIdx).trim();
+    if (key === name) {
+      const value = pair.slice(eqIdx + 1).trim();
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return value;
+      }
+    }
+  }
+  return null;
+}
+
+export function isSameOriginOrCustomHeader(request: Request): boolean {
+  if (request.headers.get('X-Requested-With') === 'fetch') return true;
+  const origin = request.headers.get('Origin');
+  const host = (
+    request.headers.get('X-Forwarded-Host') ||
+    request.headers.get('Host') ||
+    ''
+  )
+    .split(',')[0]
+    .trim();
+  if (!origin || !host) return false;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
 }
 
 export function getKv(env: AuthEnv): KVNamespaceBinding | null {
@@ -336,14 +410,18 @@ async function importHmacKey(secret: string): Promise<CryptoKey> {
   );
 }
 
+export function constantTimeStringEqual(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  return constantTimeEqual(encoder.encode(a), encoder.encode(b));
+}
+
 export async function signSessionToken(
   phoneE164: string,
+  sessionId: string,
   secret: string
 ): Promise<string> {
   const payload = bytesToBase64Url(
-    encoder.encode(
-      JSON.stringify({ sub: phoneE164, exp: Date.now() + SESSION_TTL_MS })
-    )
+    encoder.encode(JSON.stringify({ sub: phoneE164, sid: sessionId }))
   );
   const key = await importHmacKey(secret);
   const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(payload));
@@ -353,7 +431,7 @@ export async function signSessionToken(
 export async function verifySessionToken(
   token: string,
   secret: string
-): Promise<{ phoneE164: string } | null> {
+): Promise<{ phoneE164: string; sessionId: string } | null> {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [payload, sigB64] = parts;
@@ -376,16 +454,17 @@ export async function verifySessionToken(
   try {
     const parsed = JSON.parse(decoder.decode(payloadBytes)) as {
       sub?: unknown;
-      exp?: unknown;
+      sid?: unknown;
     };
     if (
       typeof parsed.sub !== 'string' ||
-      typeof parsed.exp !== 'number' ||
-      parsed.exp <= Date.now()
+      !parsed.sub ||
+      typeof parsed.sid !== 'string' ||
+      !parsed.sid
     ) {
       return null;
     }
-    return { phoneE164: parsed.sub };
+    return { phoneE164: parsed.sub, sessionId: parsed.sid };
   } catch {
     return null;
   }

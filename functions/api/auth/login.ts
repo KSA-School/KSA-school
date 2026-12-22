@@ -1,5 +1,8 @@
 import {
+  SESSION_COOKIE_MAX_AGE_SEC,
+  buildSessionCookie,
   checkRateLimit,
+  generateRandomToken,
   getClientIp,
   getKv,
   getSessionSecret,
@@ -68,9 +71,27 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     );
   }
 
-  const token = await signSessionToken(phoneE164, secret);
-  return jsonResponse({
-    token,
-    user: { phoneE164 },
-  });
+  const sessionId = generateRandomToken(24);
+  const updatedUser: StoredUser = {
+    ...user,
+    activeSessionId: sessionId,
+    updatedAt: Date.now(),
+  };
+  await kv.put(`user:${phoneE164}`, JSON.stringify(updatedUser));
+
+  const token = await signSessionToken(phoneE164, sessionId, secret);
+  return jsonResponse(
+    {
+      token,
+      user: { phoneE164 },
+    },
+    200,
+    {
+      'Set-Cookie': buildSessionCookie(
+        token,
+        context.request,
+        SESSION_COOKIE_MAX_AGE_SEC
+      ),
+    }
+  );
 }

@@ -5,7 +5,6 @@ import {
   ImagePlus,
   Mic,
   Phone,
-  Timer,
   Trophy,
   UserPlus,
   Users,
@@ -103,8 +102,6 @@ interface AdminPanelProps {
   onOpenStudentPanel: () => void;
   onOpenContact: () => void;
   onOpenVoiceTool: () => void;
-  showCountdownBanner: boolean;
-  onToggleCountdownBanner: () => void;
 }
 
 export default function AdminPanel({
@@ -145,8 +142,6 @@ export default function AdminPanel({
   onOpenStudentPanel,
   onOpenContact,
   onOpenVoiceTool,
-  showCountdownBanner,
-  onToggleCountdownBanner,
 }: AdminPanelProps) {
   if (subPage === 'upload') {
     return (
@@ -347,37 +342,6 @@ export default function AdminPanel({
             <span className="text-sm font-semibold text-slate-900 leading-snug">
               শিক্ষার্থী প্যানেল
             </span>
-          </button>
-        </div>
-
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 px-4 py-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="w-9 h-9 shrink-0 rounded-xl bg-slate-900 text-white flex items-center justify-center">
-              <Timer className="w-4 h-4" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <div className="text-sm font-semibold text-slate-900 leading-snug">
-                রেজাল্ট কাউন্টডাউন ব্যানার
-              </div>
-              <div className="text-[11px] text-slate-500">
-                হোম পেজে ডেমো টাইমারটি {showCountdownBanner ? 'দেখানো হচ্ছে' : 'লুকানো আছে'}
-              </div>
-            </div>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={showCountdownBanner}
-            onClick={onToggleCountdownBanner}
-            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 ${
-              showCountdownBanner ? 'bg-emerald-600' : 'bg-slate-300'
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 rounded-full bg-white shadow-xs transition-transform ${
-                showCountdownBanner ? 'translate-x-6' : 'translate-x-1'
-              }`}
-            />
           </button>
         </div>
 

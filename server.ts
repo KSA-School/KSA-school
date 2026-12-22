@@ -16,7 +16,10 @@ const OTP_TTL_MS = 5 * 60 * 1000;
 const OTP_COOLDOWN_MS = 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
 const SETUP_TOKEN_TTL_MS = 5 * 60 * 1000;
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Browsers cap persistent cookies at 400 days; renewed on every /api/auth/me check.
+// Actual invalidation happens when a newer login replaces activeSessionId or on logout.
+const SESSION_COOKIE_MAX_AGE_SEC = 400 * 24 * 60 * 60;
+const SESSION_COOKIE_NAME = 'ksa_session';
 const MIN_PASSWORD_LENGTH = 4;
 const MAX_PASSWORD_LENGTH = 128;
 
@@ -29,6 +32,7 @@ const SESSION_SECRET =
 interface StoredUser {
   phoneE164: string;
   passwordHash: string;
+  activeSessionId?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -166,10 +170,18 @@ function checkRateLimit(key: string, maxRequests: number, windowMs: number): boo
   return true;
 }
 
-function signSessionToken(phoneE164: string): string {
+function constantTimeStringEqual(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function signSessionToken(phoneE164: string, sessionId: string): string {
   const payloadObj = {
     sub: phoneE164,
-    exp: Date.now() + SESSION_TTL_MS,
+    sid: sessionId,
   };
   const payload = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
   const sig = crypto
@@ -179,7 +191,9 @@ function signSessionToken(phoneE164: string): string {
   return `${payload}.${sig}`;
 }
 
-function verifySessionToken(token: string): { phoneE164: string } | null {
+function verifySessionToken(
+  token: string
+): { phoneE164: string; sessionId: string } | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
@@ -198,17 +212,68 @@ function verifySessionToken(token: string): { phoneE164: string } | null {
   try {
     const parsed = JSON.parse(
       Buffer.from(payload, 'base64url').toString('utf8')
-    ) as { sub?: unknown; exp?: unknown };
+    ) as { sub?: unknown; sid?: unknown };
     if (
       typeof parsed.sub !== 'string' ||
-      typeof parsed.exp !== 'number' ||
-      parsed.exp <= Date.now()
+      !parsed.sub ||
+      typeof parsed.sid !== 'string' ||
+      !parsed.sid
     ) {
       return null;
     }
-    return { phoneE164: parsed.sub };
+    return { phoneE164: parsed.sub, sessionId: parsed.sid };
   } catch {
     return null;
+  }
+}
+
+function isHttpsRequest(req: Request): boolean {
+  const proto = req.headers['x-forwarded-proto'];
+  if (typeof proto === 'string' && proto.split(',')[0].trim() === 'https') {
+    return true;
+  }
+  return Boolean(req.secure);
+}
+
+function buildSessionCookie(token: string, req: Request, maxAgeSec: number): string {
+  const base = `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${maxAgeSec}`;
+  if (isHttpsRequest(req)) {
+    return `${base}; Secure; SameSite=None; Partitioned`;
+  }
+  return `${base}; SameSite=Strict`;
+}
+
+function parseCookieHeader(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  const pairs = cookieHeader.split(';');
+  for (const pair of pairs) {
+    const eqIdx = pair.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = pair.slice(0, eqIdx).trim();
+    if (key === name) {
+      const value = pair.slice(eqIdx + 1).trim();
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return value;
+      }
+    }
+  }
+  return null;
+}
+
+function isSameOriginOrCustomHeader(req: Request): boolean {
+  if (req.headers['x-requested-with'] === 'fetch') return true;
+  const origin = req.headers.origin;
+  const host = (req.headers['x-forwarded-host'] ?? req.headers.host ?? '')
+    .toString()
+    .split(',')[0]
+    .trim();
+  if (!origin || !host) return false;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
   }
 }
 
@@ -427,15 +492,21 @@ async function startServer() {
     const users = loadUsers();
     const now = Date.now();
     const prev = users.get(setup.phoneE164);
+    const sessionId = crypto.randomBytes(24).toString('base64url');
     users.set(setup.phoneE164, {
       phoneE164: setup.phoneE164,
       passwordHash: hashSecret(password),
+      activeSessionId: sessionId,
       createdAt: prev?.createdAt ?? now,
       updatedAt: now,
     });
     saveUsers(users);
 
-    const token = signSessionToken(setup.phoneE164);
+    const token = signSessionToken(setup.phoneE164, sessionId);
+    res.setHeader(
+      'Set-Cookie',
+      buildSessionCookie(token, req, SESSION_COOKIE_MAX_AGE_SEC)
+    );
     res.json({
       token,
       user: { phoneE164: setup.phoneE164 },
@@ -465,25 +536,99 @@ async function startServer() {
       return;
     }
 
-    const token = signSessionToken(phoneE164);
+    const sessionId = crypto.randomBytes(24).toString('base64url');
+    users.set(phoneE164, {
+      ...user,
+      activeSessionId: sessionId,
+      updatedAt: Date.now(),
+    });
+    saveUsers(users);
+
+    const token = signSessionToken(phoneE164, sessionId);
+    res.setHeader(
+      'Set-Cookie',
+      buildSessionCookie(token, req, SESSION_COOKIE_MAX_AGE_SEC)
+    );
     res.json({
       token,
       user: { phoneE164 },
     });
   });
 
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+    if (!isSameOriginOrCustomHeader(req)) {
+      res.status(403).json({ error: 'অননুমোদিত অনুরোধ।' });
+      return;
+    }
+    const authHeader = req.headers.authorization ?? '';
+    const bearerToken = authHeader.startsWith('Bearer ')
+      ? authHeader.slice('Bearer '.length).trim()
+      : null;
+    const cookieToken = parseCookieHeader(
+      req.headers.cookie,
+      SESSION_COOKIE_NAME
+    );
+    const token = bearerToken || cookieToken;
+    if (token) {
+      const verified = verifySessionToken(token);
+      if (verified) {
+        const users = loadUsers();
+        const user = users.get(verified.phoneE164);
+        if (
+          user?.activeSessionId &&
+          constantTimeStringEqual(user.activeSessionId, verified.sessionId)
+        ) {
+          users.set(verified.phoneE164, {
+            phoneE164: user.phoneE164,
+            passwordHash: user.passwordHash,
+            createdAt: user.createdAt,
+            updatedAt: Date.now(),
+          });
+          saveUsers(users);
+        }
+      }
+    }
+    res.setHeader('Set-Cookie', buildSessionCookie('', req, 0));
+    res.json({ loggedOut: true });
+  });
+
   app.get('/api/auth/me', (req: Request, res: Response) => {
     const authHeader = req.headers.authorization ?? '';
-    if (!authHeader.startsWith('Bearer ')) {
+    const bearerToken = authHeader.startsWith('Bearer ')
+      ? authHeader.slice('Bearer '.length).trim()
+      : null;
+    const cookieToken = parseCookieHeader(
+      req.headers.cookie,
+      SESSION_COOKIE_NAME
+    );
+    const token = bearerToken || cookieToken;
+    if (!token) {
       res.status(401).json({ error: 'লগইন করা নেই।' });
       return;
     }
-    const token = authHeader.slice('Bearer '.length).trim();
     const verified = verifySessionToken(token);
     if (!verified) {
-      res.status(401).json({ error: 'সেশনের মেয়াদ শেষ হয়েছে।' });
+      res.setHeader('Set-Cookie', buildSessionCookie('', req, 0));
+      res.status(401).json({ error: 'সেশনের মেয়াদ শেষ হয়েছে।', code: 'SESSION_INVALID' });
       return;
     }
+    const users = loadUsers();
+    const user = users.get(verified.phoneE164);
+    if (
+      !user?.activeSessionId ||
+      !constantTimeStringEqual(user.activeSessionId, verified.sessionId)
+    ) {
+      res.setHeader('Set-Cookie', buildSessionCookie('', req, 0));
+      res.status(401).json({
+        error: 'অন্য ডিভাইসে লগইন করা হয়েছে। আবার লগইন করুন।',
+        code: 'SESSION_REPLACED',
+      });
+      return;
+    }
+    res.setHeader(
+      'Set-Cookie',
+      buildSessionCookie(token, req, SESSION_COOKIE_MAX_AGE_SEC)
+    );
     res.json({ user: { phoneE164: verified.phoneE164 } });
   });
 

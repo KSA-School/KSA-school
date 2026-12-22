@@ -15,7 +15,7 @@ export default defineConfig(() => {
         manifest: {
           id: '/',
           name: 'কুড়িঘর শিশু একাডেমী',
-          short_name: 'কুড়িঘর',
+          short_name: 'KSA',
           description: 'কুড়িঘর শিশু একাডেমীর অফিসিয়াল স্কুল ও যোগাযোগ অ্যাপ।',
           theme_color: '#ffffff',
           background_color: '#ffffff',

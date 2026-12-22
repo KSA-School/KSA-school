@@ -16,7 +16,11 @@ import PWAInstallGate, { readPwaGateBypass } from './components/PWAInstallGate';
 import PhoneAuthModal from './components/PhoneAuthModal';
 import PhotoPostsView from './components/PhotoPostsView';
 import { usePWAInstall } from './hooks/usePWAInstall';
-import type { AuthSession } from './services/authService';
+import {
+  fetchCurrentSession,
+  logoutSession,
+  type AuthSession,
+} from './services/authService';
 import QuizPlayView from './components/QuizPlayView';
 import StudentPanel from './components/StudentPanel';
 import TempVoiceNumberTool from './components/TempVoiceNumberTool';
@@ -138,10 +142,50 @@ function SchoolApp() {
   const [authModalReason, setAuthModalReason] = useState<string>('');
   const pendingAuthActionRef = useRef<(() => void) | null>(null);
 
+  const lastSessionCheckRef = useRef<number>(0);
+  const authSessionRef = useRef<AuthSession | null>(authSession);
+  authSessionRef.current = authSession;
+
+  const verifyActiveSession = useCallback(
+    async (token?: string, force = false) => {
+      const now = Date.now();
+      if (!force && now - lastSessionCheckRef.current < 4000) return;
+      lastSessionCheckRef.current = now;
+
+      const result = await fetchCurrentSession(token);
+      if (result.status === 'valid') {
+        setAuthSession((prev) =>
+          prev
+            ? { token: prev.token, user: result.user }
+            : { token: '', user: result.user }
+        );
+        return;
+      }
+      if (result.status === 'invalid' && authSessionRef.current) {
+        setAuthSession(null);
+        setActiveChatContact(null);
+        setActivePage((curr) =>
+          curr === 'admin' ||
+          curr === 'student-quiz' ||
+          curr === 'student-posts' ||
+          curr === 'student-settings'
+            ? 'student'
+            : curr
+        );
+        if (result.code === 'SESSION_REPLACED') {
+          setAuthModalReason('অন্য ডিভাইসে এই নম্বর দিয়ে লগইন করা হয়েছে');
+          setAuthModalOpen(true);
+        }
+      }
+    },
+    []
+  );
+
   const requireAuth = useCallback(
     (reasonLabel: string, action: () => void) => {
       if (authSession) {
         action();
+        void verifyActiveSession(authSession.token);
         return;
       }
       pendingAuthActionRef.current = action;
@@ -149,10 +193,11 @@ function SchoolApp() {
       setMenuOpen(false);
       setAuthModalOpen(true);
     },
-    [authSession]
+    [authSession, verifyActiveSession]
   );
 
   const handleAuthSuccess = useCallback((session: AuthSession) => {
+    lastSessionCheckRef.current = Date.now();
     setAuthSession(session);
     setAuthModalOpen(false);
     const pending = pendingAuthActionRef.current;
@@ -163,40 +208,37 @@ function SchoolApp() {
     }
   }, []);
 
+  useEffect(() => {
+    void verifyActiveSession(undefined, true);
+  }, [verifyActiveSession]);
+
+  useEffect(() => {
+    if (!authSession) return;
+    const token = authSession.token;
+    const recheck = () => {
+      if (document.visibilityState === 'hidden') return;
+      void verifyActiveSession(token);
+    };
+    window.addEventListener('focus', recheck);
+    document.addEventListener('visibilitychange', recheck);
+    const timer = window.setInterval(recheck, 30000);
+    return () => {
+      window.removeEventListener('focus', recheck);
+      document.removeEventListener('visibilitychange', recheck);
+      window.clearInterval(timer);
+    };
+  }, [authSession, verifyActiveSession]);
+
   const handleLogout = useCallback(() => {
+    const token = authSession?.token;
     setAuthSession(null);
     pendingAuthActionRef.current = null;
     setMenuOpen(false);
     setActiveChatContact(null);
     setActivePage('student');
-  }, []);
+    void logoutSession(token);
+  }, [authSession?.token]);
 
-  const [showCountdownBanner, setShowCountdownBanner] = useState<boolean>(
-    () => {
-      try {
-        const stored = window.localStorage.getItem(
-          'ksa_show_countdown_banner_v1'
-        );
-        return stored === null ? true : stored === '1';
-      } catch {
-        return true;
-      }
-    }
-  );
-  const toggleCountdownBanner = () => {
-    setShowCountdownBanner((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(
-          'ksa_show_countdown_banner_v1',
-          next ? '1' : '0'
-        );
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
-  };
   const [pageSlideDir, setPageSlideDir] = useState<'left' | 'right' | null>(
     null
   );
@@ -490,6 +532,15 @@ function SchoolApp() {
 
   const handleOverlayChange = useCallback((isOpen: boolean) => {
     setIsFeedOverlayOpen(isOpen);
+  }, []);
+
+  const handleOpenHomeTab = useCallback(() => {
+    setPhotoUploadTrigger(0);
+    setIsFeedOverlayOpen(false);
+    setActiveChatContact(null);
+    setActivePage('student');
+    setMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const handleOpenPostsTab = useCallback(() => {
@@ -922,7 +973,6 @@ function SchoolApp() {
         {activePage === 'student' && (
           <StudentPanel
             images={galleryImages}
-            showCountdownBanner={showCountdownBanner}
             onOpenContact={() => openContactFrom('student')}
             onOpenQuiz={() => navigateTo('student-quiz')}
             onOpenPosts={() => navigateTo('student-posts')}
@@ -1012,8 +1062,6 @@ function SchoolApp() {
             onOpenStudentPanel={() => navigateTo('student')}
             onOpenContact={() => openContactFrom('admin')}
             onOpenVoiceTool={() => setVoiceToolOpen(true)}
-            showCountdownBanner={showCountdownBanner}
-            onToggleCountdownBanner={toggleCountdownBanner}
           />
         )}
         {activePage === 'contact' &&
@@ -1039,19 +1087,26 @@ function SchoolApp() {
         activePage === 'student-posts' ||
         activePage === 'student-settings') && (
         <FloatingBottomNav
+          mode={activePage === 'student-posts' ? 'posts' : 'home'}
           activeKey={
             activePage === 'student-posts'
               ? ((feedTab === 'videos' ? 'videos' : 'posts') as BottomNavKey)
               : activePage === 'student-settings'
-                ? 'profile'
-                : null
+                ? 'settings'
+                : activePage === 'student-quiz'
+                  ? 'quiz'
+                  : 'home'
           }
           activeUser={activeUserProfile}
           isDarkTheme={activePage === 'student-posts' && feedTab === 'videos'}
           forceHidden={isFeedOverlayOpen}
           resetToken={`${activePage}-${feedTab}`}
           scrollSignal={scrollSignal}
+          onSelectHome={handleOpenHomeTab}
+          onSelectContact={() => openContactFrom('student')}
           onSelectPosts={handleOpenPostsTab}
+          onSelectSettings={handleOpenProfilePage}
+          onSelectQuiz={() => navigateTo('student-quiz')}
           onSelectVideos={handleOpenVideosTab}
           onSelectUpload={handleOpenPhotoUpload}
           onSelectProfile={handleOpenProfilePage}

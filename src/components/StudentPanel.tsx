@@ -2,11 +2,9 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { Camera, Image as ImageIcon, Phone, Settings, Trophy } from 'lucide-react';
 import type { GalleryImage } from '../types/gallery';
 import { PWAInstallFloatingButton } from './PWAInstallButton';
-import ResultCountdownBanner from './ResultCountdownBanner';
 
 interface StudentPanelProps {
   images: GalleryImage[];
-  showCountdownBanner?: boolean;
   onOpenContact: () => void;
   onOpenQuiz: () => void;
   onOpenPosts: () => void;
@@ -15,7 +13,6 @@ interface StudentPanelProps {
 
 export default function StudentPanel({
   images,
-  showCountdownBanner = true,
   onOpenContact,
   onOpenQuiz,
   onOpenPosts,
@@ -192,9 +189,6 @@ export default function StudentPanel({
           </>
         )}
       </div>
-
-      {/* Demo Result Countdown Timer Banner */}
-      {showCountdownBanner && <ResultCountdownBanner />}
 
       {/* Home Page Action Buttons — Balanced 2x2 on mobile, 4-in-a-row on desktop */}
       <div className="w-full max-w-[560px] grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">

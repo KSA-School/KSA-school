@@ -1,11 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
-import { ImagePlus, Newspaper, UserCircle2, Video } from 'lucide-react';
+import {
+  Home,
+  ImagePlus,
+  Newspaper,
+  Phone,
+  Settings,
+  Trophy,
+  UserCircle2,
+  Video,
+} from 'lucide-react';
 import {
   getUserProfileDisplayName,
   type UserProfile,
 } from '../types/directory';
 
-export type BottomNavKey = 'posts' | 'videos' | 'upload' | 'profile';
+export type BottomNavMode = 'home' | 'posts';
+export type BottomNavKey =
+  | 'home'
+  | 'contact'
+  | 'posts'
+  | 'settings'
+  | 'quiz'
+  | 'videos'
+  | 'upload'
+  | 'profile';
 
 interface ScrollSignal {
   dir: 'up' | 'down';
@@ -13,13 +31,18 @@ interface ScrollSignal {
 }
 
 interface FloatingBottomNavProps {
+  mode: BottomNavMode;
   activeKey: BottomNavKey | null;
   activeUser: UserProfile;
   isDarkTheme?: boolean;
   forceHidden?: boolean;
   resetToken?: string;
   scrollSignal?: ScrollSignal | null;
+  onSelectHome: () => void;
+  onSelectContact: () => void;
   onSelectPosts: () => void;
+  onSelectSettings: () => void;
+  onSelectQuiz: () => void;
   onSelectVideos: () => void;
   onSelectUpload: () => void;
   onSelectProfile: () => void;
@@ -27,21 +50,27 @@ interface FloatingBottomNavProps {
 
 const IDLE_REVEAL_DELAY_MS = 2000;
 
-const SLIDE_TRANSFORM_CLASSES: Record<BottomNavKey, string> = {
-  posts: 'translate-x-0',
-  videos: 'translate-x-full',
-  upload: 'translate-x-[200%]',
-  profile: 'translate-x-[300%]',
-};
+const INDEX_TRANSFORM_CLASSES = [
+  'translate-x-0',
+  'translate-x-full',
+  'translate-x-[200%]',
+  'translate-x-[300%]',
+  'translate-x-[400%]',
+] as const;
 
 export default function FloatingBottomNav({
+  mode,
   activeKey,
   activeUser,
   isDarkTheme = false,
   forceHidden = false,
   resetToken = '',
   scrollSignal = null,
+  onSelectHome,
+  onSelectContact,
   onSelectPosts,
+  onSelectSettings,
+  onSelectQuiz,
   onSelectVideos,
   onSelectUpload,
   onSelectProfile,
@@ -133,12 +162,26 @@ export default function FloatingBottomNav({
     key: BottomNavKey;
     label: string;
     onClick: () => void;
-  }> = [
-    { key: 'posts', label: 'পোস্ট', onClick: onSelectPosts },
-    { key: 'videos', label: 'ভিডিও', onClick: onSelectVideos },
-    { key: 'upload', label: 'ছবি আপলোড', onClick: onSelectUpload },
-    { key: 'profile', label: 'প্রোফাইল', onClick: onSelectProfile },
-  ];
+  }> =
+    mode === 'home'
+      ? [
+          { key: 'home', label: 'হোম', onClick: onSelectHome },
+          { key: 'contact', label: 'যোগাযোগ', onClick: onSelectContact },
+          { key: 'posts', label: 'পোস্ট', onClick: onSelectPosts },
+          { key: 'settings', label: 'সেটিংস', onClick: onSelectSettings },
+          { key: 'quiz', label: 'কুইজ গেইম', onClick: onSelectQuiz },
+        ]
+      : [
+          { key: 'home', label: 'হোম', onClick: onSelectHome },
+          { key: 'posts', label: 'পোস্ট', onClick: onSelectPosts },
+          { key: 'videos', label: 'ভিডিও', onClick: onSelectVideos },
+          { key: 'upload', label: 'ছবি আপলোড', onClick: onSelectUpload },
+          { key: 'profile', label: 'প্রোফাইল', onClick: onSelectProfile },
+        ];
+
+  const activeIndex = activeKey
+    ? items.findIndex((item) => item.key === activeKey)
+    : -1;
 
   return (
     <div
@@ -150,19 +193,19 @@ export default function FloatingBottomNav({
     >
       <nav
         aria-label="দ্রুত নেভিগেশন"
-        className={`pointer-events-auto w-full max-w-[292px] sm:max-w-[320px] p-1.5 rounded-full backdrop-blur-xl transition-colors duration-300 ${
+        className={`pointer-events-auto w-full max-w-[336px] sm:max-w-[368px] p-1.5 rounded-full backdrop-blur-xl transition-colors duration-300 ${
           isDarkTheme
             ? 'bg-zinc-950/82 border border-white/15 ring-1 ring-black/45 shadow-[0_18px_42px_-10px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.1)]'
             : 'bg-white/90 border border-white ring-1 ring-slate-900/10 shadow-[0_18px_42px_-12px_rgba(15,23,42,0.28),0_4px_14px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.9)]'
         }`}
       >
-        <div className="relative grid grid-cols-4 items-center">
+        <div className="relative grid grid-cols-5 items-center">
           {/* Smooth sliding elevated pill behind active destination */}
-          {activeKey && (
+          {activeIndex >= 0 && (
             <div
               aria-hidden="true"
-              className={`absolute inset-y-0 left-0 w-1/4 rounded-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
-                SLIDE_TRANSFORM_CLASSES[activeKey]
+              className={`absolute inset-y-0 left-0 w-1/5 rounded-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                INDEX_TRANSFORM_CLASSES[activeIndex] ?? 'translate-x-0'
               } ${
                 isDarkTheme
                   ? 'bg-white shadow-[0_6px_18px_-4px_rgba(255,255,255,0.32)]'
@@ -196,9 +239,45 @@ export default function FloatingBottomNav({
                     : 'focus-visible:ring-slate-900/40'
                 } ${stateClasses}`}
               >
+                {item.key === 'home' && (
+                  <Home
+                    className={`w-[21px] h-[21px] shrink-0 transition-transform duration-200 ${
+                      isActive ? 'scale-105' : ''
+                    }`}
+                    strokeWidth={isActive ? 2.25 : 1.9}
+                    aria-hidden="true"
+                  />
+                )}
+                {item.key === 'contact' && (
+                  <Phone
+                    className={`w-[20px] h-[20px] shrink-0 transition-transform duration-200 ${
+                      isActive ? 'scale-105' : ''
+                    }`}
+                    strokeWidth={isActive ? 2.25 : 1.9}
+                    aria-hidden="true"
+                  />
+                )}
                 {item.key === 'posts' && (
                   <Newspaper
                     className={`w-[21px] h-[21px] shrink-0 transition-transform duration-200 ${
+                      isActive ? 'scale-105' : ''
+                    }`}
+                    strokeWidth={isActive ? 2.25 : 1.9}
+                    aria-hidden="true"
+                  />
+                )}
+                {item.key === 'settings' && (
+                  <Settings
+                    className={`w-[21px] h-[21px] shrink-0 transition-transform duration-200 ${
+                      isActive ? 'scale-105' : ''
+                    }`}
+                    strokeWidth={isActive ? 2.25 : 1.9}
+                    aria-hidden="true"
+                  />
+                )}
+                {item.key === 'quiz' && (
+                  <Trophy
+                    className={`w-[20px] h-[20px] shrink-0 transition-transform duration-200 ${
                       isActive ? 'scale-105' : ''
                     }`}
                     strokeWidth={isActive ? 2.25 : 1.9}
