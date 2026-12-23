@@ -684,22 +684,65 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidHomeNoticeConfig(data) {
+      return data.keys().hasAll([
+          'enabled', 'title', 'subtitle', 'bannerText', 'body',
+          'startAt', 'endAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'enabled', 'title', 'subtitle', 'bannerText', 'body',
+          'startAt', 'endAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.enabled is bool &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 120 &&
+        data.subtitle is string &&
+        data.subtitle.size() <= 160 &&
+        data.bannerText is string &&
+        data.bannerText.size() <= 160 &&
+        data.body is string &&
+        data.body.size() >= 1 &&
+        data.body.size() <= 3000 &&
+        data.startAt is string &&
+        data.startAt.size() <= 16 &&
+        (data.startAt == '' || data.startAt.matches('^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$')) &&
+        data.endAt is string &&
+        data.endAt.size() <= 16 &&
+        (data.endAt == '' || data.endAt.matches('^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$')) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     match /appConfig/{configId} {
-      allow get: if isValidId(configId) && configId == 'ai_home';
+      allow get: if isValidId(configId) && configId in ['ai_home', 'home_notice'];
       allow list: if false;
       allow create: if isValidId(configId) &&
-        configId == 'ai_home' &&
-        isValidAiHomeConfig(incoming()) &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        (
+          (configId == 'ai_home' && isValidAiHomeConfig(incoming())) ||
+          (configId == 'home_notice' && isValidHomeNoticeConfig(incoming()))
+        );
       allow update: if isValidId(configId) &&
-        configId == 'ai_home' &&
-        isValidAiHomeConfig(incoming()) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'welcomeTitle', 'welcomeSubtitle', 'starterPrompts', 'updatedAt'
-        ]);
+        (
+          (
+            configId == 'ai_home' &&
+            isValidAiHomeConfig(incoming()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'welcomeTitle', 'welcomeSubtitle', 'starterPrompts', 'updatedAt'
+            ])
+          ) ||
+          (
+            configId == 'home_notice' &&
+            isValidHomeNoticeConfig(incoming()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'enabled', 'title', 'subtitle', 'bannerText', 'body', 'startAt', 'endAt', 'updatedAt'
+            ])
+          )
+        );
       allow delete: if false;
     }
 

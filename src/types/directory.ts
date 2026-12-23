@@ -195,8 +195,6 @@ export function createEmptyUserProfile(id = '', mobile = ''): UserProfile {
 export function getUserProfileDisplayName(profile: UserProfile): string {
   const cleanName = profile.name.trim();
   if (cleanName) return cleanName;
-  const cleanMobile = profile.mobile.trim();
-  if (cleanMobile) return cleanMobile;
   return 'ব্যবহারকারী';
 }
 

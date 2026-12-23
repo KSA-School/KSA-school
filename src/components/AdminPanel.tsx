@@ -5,6 +5,7 @@ import {
   GraduationCap,
   ImagePlus,
   Loader2,
+  Megaphone,
   Mic,
   Phone,
   Sparkles,
@@ -26,9 +27,11 @@ import type {
   QuizQuestionItem,
 } from '../types/quiz';
 import type { AiHomeConfig } from '../types/ai';
+import type { HomeNoticeConfig } from '../types/homeNotice';
 // Lazy-load each admin sub-view so opening the dashboard stays lightweight
 const AiConfigAdminView = lazy(() => import('./AiConfigAdminView'));
 const GalleryUploadView = lazy(() => import('./GalleryUploadView'));
+const HomeNoticeAdminView = lazy(() => import('./HomeNoticeAdminView'));
 const MarksheetManager = lazy(() => import('./MarksheetManager'));
 const QuizAdminView = lazy(() => import('./QuizAdminView'));
 const QuotaLimitsView = lazy(() => import('./QuotaLimitsView'));
@@ -39,7 +42,7 @@ function AdminSubPageFallback({ label }: { label: string }) {
     <div
       role="status"
       aria-live="polite"
-      className="flex-1 min-h-[260px] flex flex-col items-center justify-center gap-3 text-slate-600 px-4 py-12"
+      className="flex-1 min-h-[260px] bg-[#F8FAFC] flex flex-col items-center justify-center gap-3 text-slate-600 px-4 py-12"
     >
       <Loader2
         className="w-6 h-6 animate-spin text-slate-800"
@@ -57,7 +60,8 @@ export type AdminSubPage =
   | 'marksheet'
   | 'quiz'
   | 'limits'
-  | 'ai-config';
+  | 'ai-config'
+  | 'home-notice';
 
 interface AdminPanelProps {
   subPage: AdminSubPage;
@@ -120,6 +124,8 @@ interface AdminPanelProps {
   onOpenVoiceTool: () => void;
   aiHomeConfig: AiHomeConfig;
   onSaveAiHomeConfig: (config: AiHomeConfig) => Promise<void>;
+  homeNoticeConfig: HomeNoticeConfig;
+  onSaveHomeNoticeConfig: (config: HomeNoticeConfig) => Promise<void>;
 }
 
 export default function AdminPanel({
@@ -159,6 +165,8 @@ export default function AdminPanel({
   onOpenVoiceTool,
   aiHomeConfig,
   onSaveAiHomeConfig,
+  homeNoticeConfig,
+  onSaveHomeNoticeConfig,
 }: AdminPanelProps) {
   if (subPage === 'upload') {
     return (
@@ -240,6 +248,17 @@ export default function AdminPanel({
         <AiConfigAdminView
           config={aiHomeConfig}
           onSaveConfig={onSaveAiHomeConfig}
+        />
+      </Suspense>
+    );
+  }
+
+  if (subPage === 'home-notice') {
+    return (
+      <Suspense fallback={<AdminSubPageFallback label="হোম বার্তা" />}>
+        <HomeNoticeAdminView
+          config={homeNoticeConfig}
+          onSaveConfig={onSaveHomeNoticeConfig}
         />
       </Suspense>
     );
@@ -357,7 +376,20 @@ export default function AdminPanel({
         <h2 className="text-xs font-semibold tracking-wide text-slate-500 px-1">
           সিস্টেম
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <button
+            type="button"
+            onClick={() => onChangeSubPage('home-notice')}
+            className="group flex items-center gap-3.5 p-3 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer text-left"
+          >
+            <span className="w-12 h-12 shrink-0 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-700 text-white shadow-xs flex items-center justify-center transition-transform duration-150 group-hover:scale-105">
+              <Megaphone className="w-6 h-6" aria-hidden="true" />
+            </span>
+            <span className="text-sm font-semibold text-slate-900 leading-snug">
+              হোম বার্তা
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => onChangeSubPage('ai-config')}

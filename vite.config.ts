@@ -13,6 +13,7 @@ const ADMIN_LAZY_CHUNKS = [
   'StudentDirectoryManager',
   'MarksheetManager',
   'AiConfigAdminView',
+  'HomeNoticeAdminView',
   'QuotaLimitsView',
 ] as const;
 
@@ -32,8 +33,8 @@ export default defineConfig(() => {
           name: 'কুড়িঘর শিশু একাডেমী',
           short_name: 'KSA',
           description: 'কুড়িঘর শিশু একাডেমীর অফিসিয়াল স্কুল ও যোগাযোগ অ্যাপ।',
-          theme_color: '#ffffff',
-          background_color: '#ffffff',
+          theme_color: '#f8fafc',
+          background_color: '#f8fafc',
           display: 'standalone',
           start_url: '/',
           scope: '/',

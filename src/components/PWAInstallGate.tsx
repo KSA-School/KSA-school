@@ -276,7 +276,7 @@ export default function PWAInstallGate({ pwa, onBypass }: PWAInstallGateProps) {
   return (
     <div
       onPointerDown={handleScreenPointerDown}
-      className="relative min-h-screen w-full bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 text-white flex flex-col items-center justify-center px-5 py-10 select-none overflow-y-auto"
+      className="relative min-h-app-screen w-full bg-slate-950 bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 text-white flex flex-col items-center justify-center px-5 py-10 select-none overflow-y-auto"
     >
       {showInstallingCountdown && <FallingCodeRain />}
 

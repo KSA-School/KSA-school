@@ -32,7 +32,7 @@ export default class ErrorBoundary extends Component<
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] px-6">
+        <div className="min-h-app-screen flex items-center justify-center bg-[#F8FAFC] px-6">
           <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 text-center flex flex-col gap-4">
             <h1 className="text-xl font-semibold text-slate-900">
               সমস্যা দেখা দিয়েছে

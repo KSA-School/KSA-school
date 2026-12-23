@@ -3,7 +3,9 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromCache,
   getDocs,
+  getDocsFromCache,
   increment,
   limit,
   onSnapshot,
@@ -16,8 +18,96 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type DocumentData,
+  type DocumentReference,
+  type DocumentSnapshot,
+  type Query,
+  type QuerySnapshot,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  db,
+  handleFirestoreError,
+  isNetworkOrOfflineError,
+  OperationType,
+  toFirestoreError,
+} from '../firebase';
+
+export interface SnapshotMeta {
+  fromCache: boolean;
+  hasPendingWrites: boolean;
+}
+
+function handleQuerySnapshotError(params: {
+  error: unknown;
+  path: string;
+  q: Query<DocumentData>;
+  hasData: () => boolean;
+  onCacheSnapshot: (snapshot: QuerySnapshot<DocumentData>) => void;
+  onMeta?: (meta: SnapshotMeta) => void;
+  onError: (err: Error) => void;
+}) {
+  const { error, path, q, hasData, onCacheSnapshot, onMeta, onError } = params;
+  const wrapped = toFirestoreError(error, OperationType.LIST, path);
+
+  if (!isNetworkOrOfflineError(error)) {
+    onError(wrapped);
+    return;
+  }
+
+  if (hasData()) {
+    onMeta?.({ fromCache: true, hasPendingWrites: false });
+    return;
+  }
+
+  void getDocsFromCache(q)
+    .then((cached) => {
+      if (!cached.empty) {
+        onCacheSnapshot(cached);
+        onMeta?.({ fromCache: true, hasPendingWrites: false });
+        return;
+      }
+      onError(wrapped);
+    })
+    .catch(() => {
+      onError(wrapped);
+    });
+}
+
+function handleDocSnapshotError(params: {
+  error: unknown;
+  path: string;
+  ref: DocumentReference<DocumentData>;
+  hasData: () => boolean;
+  onCacheSnapshot: (snapshot: DocumentSnapshot<DocumentData>) => void;
+  onMeta?: (meta: SnapshotMeta) => void;
+  onError: (err: Error) => void;
+}) {
+  const { error, path, ref, hasData, onCacheSnapshot, onMeta, onError } = params;
+  const wrapped = toFirestoreError(error, OperationType.GET, path);
+
+  if (!isNetworkOrOfflineError(error)) {
+    onError(wrapped);
+    return;
+  }
+
+  if (hasData()) {
+    onMeta?.({ fromCache: true, hasPendingWrites: false });
+    return;
+  }
+
+  void getDocFromCache(ref)
+    .then((cached) => {
+      if (cached.exists()) {
+        onCacheSnapshot(cached);
+        onMeta?.({ fromCache: true, hasPendingWrites: false });
+        return;
+      }
+      onError(wrapped);
+    })
+    .catch(() => {
+      onError(wrapped);
+    });
+}
 import {
   CLASS_OPTIONS,
   MARKSHEET_SUBJECTS,
@@ -40,6 +130,11 @@ import {
   sanitizeAiHomeConfig,
   type AiHomeConfig,
 } from '../types/ai';
+import {
+  DEFAULT_HOME_NOTICE_CONFIG,
+  sanitizeHomeNoticeConfig,
+  type HomeNoticeConfig,
+} from '../types/homeNotice';
 import {
   uploadAudioWithFallback,
   uploadImageWithFallback,
@@ -81,34 +176,58 @@ function isValidStudentClassName(value: unknown): value is StudentClassOption {
   );
 }
 
-export async function fetchGalleryImages(): Promise<GalleryImage[]> {
+function mapGalleryImageDocs(
+  docs: Array<{ id: string; data: () => Record<string, unknown> }>
+): GalleryImage[] {
+  const items: GalleryImage[] = docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      name: typeof data.name === 'string' ? data.name : '',
+      dataUrl: typeof data.dataUrl === 'string' ? data.dataUrl : '',
+      createdAt: toMillis(data.createdAt),
+    };
+  });
+  items.sort((a, b) => b.createdAt - a.createdAt);
+  return items;
+}
+
+export async function fetchGalleryImages(
+  onMeta?: (meta: SnapshotMeta) => void
+): Promise<GalleryImage[]> {
   const path = 'galleryImages';
+  const q = query(
+    collection(db, path),
+    where('isPublic', '==', true),
+    limit(15)
+  );
   try {
-    const q = query(
-      collection(db, path),
-      where('isPublic', '==', true),
-      limit(15)
-    );
     const snapshot = await getDocs(q);
-    const items: GalleryImage[] = snapshot.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        name: typeof data.name === 'string' ? data.name : '',
-        dataUrl: typeof data.dataUrl === 'string' ? data.dataUrl : '',
-        createdAt: toMillis(data.createdAt),
-      };
+    onMeta?.({
+      fromCache: Boolean(snapshot.metadata.fromCache),
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
     });
-    items.sort((a, b) => b.createdAt - a.createdAt);
-    return items;
+    return mapGalleryImageDocs(snapshot.docs);
   } catch (error) {
+    if (isNetworkOrOfflineError(error)) {
+      try {
+        const cached = await getDocsFromCache(q);
+        if (!cached.empty) {
+          onMeta?.({ fromCache: true, hasPendingWrites: false });
+          return mapGalleryImageDocs(cached.docs);
+        }
+      } catch {
+        // Fall through to structured error
+      }
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
 export function subscribeGalleryImages(
   onData: (images: GalleryImage[]) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onMeta?: (meta: SnapshotMeta) => void
 ): () => void {
   const path = 'galleryImages';
   const q = query(
@@ -116,30 +235,31 @@ export function subscribeGalleryImages(
     where('isPublic', '==', true),
     limit(15)
   );
+  let hasReceivedData = false;
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items: GalleryImage[] = snapshot.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          name: typeof data.name === 'string' ? data.name : '',
-          dataUrl: typeof data.dataUrl === 'string' ? data.dataUrl : '',
-          createdAt: toMillis(data.createdAt),
-        };
-      });
-      items.sort((a, b) => b.createdAt - a.createdAt);
-      onData(items);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+  const processSnapshot = (snapshot: QuerySnapshot<DocumentData>) => {
+    const fromCache = Boolean(snapshot.metadata.fromCache);
+    if (!fromCache || !snapshot.empty) {
+      hasReceivedData = true;
     }
-  );
+    onMeta?.({
+      fromCache,
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
+    onData(mapGalleryImageDocs(snapshot.docs));
+  };
+
+  return onSnapshot(q, processSnapshot, (error) => {
+    handleQuerySnapshotError({
+      error,
+      path,
+      q,
+      hasData: () => hasReceivedData,
+      onCacheSnapshot: processSnapshot,
+      onMeta,
+      onError,
+    });
+  });
 }
 
 function mapContactDocs(
@@ -166,24 +286,42 @@ function mapContactDocs(
   return items;
 }
 
-export async function fetchContacts(): Promise<ContactEntry[]> {
+export async function fetchContacts(
+  onMeta?: (meta: SnapshotMeta) => void
+): Promise<ContactEntry[]> {
   const path = 'contacts';
+  const q = query(
+    collection(db, path),
+    where('isPublic', '==', true),
+    limit(200)
+  );
   try {
-    const q = query(
-      collection(db, path),
-      where('isPublic', '==', true),
-      limit(200)
-    );
     const snapshot = await getDocs(q);
+    onMeta?.({
+      fromCache: Boolean(snapshot.metadata.fromCache),
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
     return mapContactDocs(snapshot.docs);
   } catch (error) {
+    if (isNetworkOrOfflineError(error)) {
+      try {
+        const cached = await getDocsFromCache(q);
+        if (!cached.empty) {
+          onMeta?.({ fromCache: true, hasPendingWrites: false });
+          return mapContactDocs(cached.docs);
+        }
+      } catch {
+        // Fall through to structured error
+      }
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
 export function subscribeContacts(
   onData: (contacts: ContactEntry[]) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onMeta?: (meta: SnapshotMeta) => void
 ): () => void {
   const path = 'contacts';
   const q = query(
@@ -191,20 +329,31 @@ export function subscribeContacts(
     where('isPublic', '==', true),
     limit(200)
   );
+  let hasReceivedData = false;
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      onData(mapContactDocs(snapshot.docs));
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+  const processSnapshot = (snapshot: QuerySnapshot<DocumentData>) => {
+    const fromCache = Boolean(snapshot.metadata.fromCache);
+    if (!fromCache || !snapshot.empty) {
+      hasReceivedData = true;
     }
-  );
+    onMeta?.({
+      fromCache,
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
+    onData(mapContactDocs(snapshot.docs));
+  };
+
+  return onSnapshot(q, processSnapshot, (error) => {
+    handleQuerySnapshotError({
+      error,
+      path,
+      q,
+      hasData: () => hasReceivedData,
+      onCacheSnapshot: processSnapshot,
+      onMeta,
+      onError,
+    });
+  });
 }
 
 function parseDirectoryEntryDoc(
@@ -243,7 +392,8 @@ function parseDirectoryEntryDoc(
 
 export function subscribeDirectoryEntries(
   onData: (entries: DirectoryEntry[]) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onMeta?: (meta: SnapshotMeta) => void
 ): () => void {
   const path = 'directoryEntries';
   const q = query(
@@ -251,25 +401,36 @@ export function subscribeDirectoryEntries(
     orderBy('createdAt', 'desc'),
     limit(200)
   );
+  let hasReceivedData = false;
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items: DirectoryEntry[] = [];
-      for (const d of snapshot.docs) {
-        const parsed = parseDirectoryEntryDoc(d.id, d.data());
-        if (parsed) items.push(parsed);
-      }
-      onData(items);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+  const processSnapshot = (snapshot: QuerySnapshot<DocumentData>) => {
+    const fromCache = Boolean(snapshot.metadata.fromCache);
+    if (!fromCache || !snapshot.empty) {
+      hasReceivedData = true;
     }
-  );
+    onMeta?.({
+      fromCache,
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
+    const items: DirectoryEntry[] = [];
+    for (const d of snapshot.docs) {
+      const parsed = parseDirectoryEntryDoc(d.id, d.data());
+      if (parsed) items.push(parsed);
+    }
+    onData(items);
+  };
+
+  return onSnapshot(q, processSnapshot, (error) => {
+    handleQuerySnapshotError({
+      error,
+      path,
+      q,
+      hasData: () => hasReceivedData,
+      onCacheSnapshot: processSnapshot,
+      onMeta,
+      onError,
+    });
+  });
 }
 
 export async function addGalleryImagesToFirestore(
@@ -490,44 +651,56 @@ function sanitizeSubjectMarks(raw: unknown): SubjectMarks {
 
 export function subscribeMarksheets(
   onData: (marksheetsByStudentId: Record<string, Marksheet>) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onMeta?: (meta: SnapshotMeta) => void
 ): () => void {
   const path = 'marksheets';
   const q = query(collection(db, path), limit(200));
+  let hasReceivedData = false;
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const map: Record<string, Marksheet> = {};
-      for (const d of snapshot.docs) {
-        const data = d.data();
-        if (!isValidStudentClassName(data.className)) continue;
-        const marks = sanitizeSubjectMarks(data.marks);
-        const computed = calculateMarksSummary(marks);
-        map[d.id] = {
-          studentId: d.id,
-          className: data.className,
-          marks,
-          total: typeof data.total === 'number' ? data.total : computed.total,
-          hasMarks:
-            typeof data.hasMarks === 'boolean'
-              ? data.hasMarks
-              : computed.hasMarks,
-          updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : '',
-          createdAt: toMillis(data.createdAt),
-          updatedAt: toMillis(data.updatedAt),
-        };
-      }
-      onData(map);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+  const processSnapshot = (snapshot: QuerySnapshot<DocumentData>) => {
+    const fromCache = Boolean(snapshot.metadata.fromCache);
+    if (!fromCache || !snapshot.empty) {
+      hasReceivedData = true;
     }
-  );
+    onMeta?.({
+      fromCache,
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
+    const map: Record<string, Marksheet> = {};
+    for (const d of snapshot.docs) {
+      const data = d.data();
+      if (!isValidStudentClassName(data.className)) continue;
+      const marks = sanitizeSubjectMarks(data.marks);
+      const computed = calculateMarksSummary(marks);
+      map[d.id] = {
+        studentId: d.id,
+        className: data.className,
+        marks,
+        total: typeof data.total === 'number' ? data.total : computed.total,
+        hasMarks:
+          typeof data.hasMarks === 'boolean'
+            ? data.hasMarks
+            : computed.hasMarks,
+        updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : '',
+        createdAt: toMillis(data.createdAt),
+        updatedAt: toMillis(data.updatedAt),
+      };
+    }
+    onData(map);
+  };
+
+  return onSnapshot(q, processSnapshot, (error) => {
+    handleQuerySnapshotError({
+      error,
+      path,
+      q,
+      hasData: () => hasReceivedData,
+      onCacheSnapshot: processSnapshot,
+      onMeta,
+      onError,
+    });
+  });
 }
 
 export async function saveMarksheetToFirestore(params: {
@@ -612,7 +785,8 @@ export function subscribeContactConversations(
   participantUid: string,
   isAdmin: boolean,
   onData: (conversations: Conversation[]) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onMeta?: (meta: SnapshotMeta) => void
 ): () => void {
   const path = 'conversations';
   const q = isAdmin
@@ -626,51 +800,63 @@ export function subscribeContactConversations(
         where('participantUid', '==', participantUid),
         limit(50)
       );
+  let hasReceivedData = false;
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items: Conversation[] = [];
-      for (const d of snapshot.docs) {
-        const data = d.data();
-        if (data.contactId !== contactId) continue;
-        items.push({
-          id: d.id,
-          contactId: typeof data.contactId === 'string' ? data.contactId : '',
-          contactName: typeof data.contactName === 'string' ? data.contactName : '',
-          contactMemberId:
-            typeof data.contactMemberId === 'string' ? data.contactMemberId : '',
-          participantUid:
-            typeof data.participantUid === 'string' ? data.participantUid : '',
-          participantName:
-            typeof data.participantName === 'string' ? data.participantName : '',
-          participantEmail:
-            typeof data.participantEmail === 'string' ? data.participantEmail : '',
-          lastMessagePreview:
-            typeof data.lastMessagePreview === 'string'
-              ? data.lastMessagePreview
-              : '',
-          createdAt: toMillis(data.createdAt),
-          updatedAt: toMillis(data.updatedAt),
-        });
-      }
-      items.sort((a, b) => b.updatedAt - a.updatedAt);
-      onData(items);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+  const processSnapshot = (snapshot: QuerySnapshot<DocumentData>) => {
+    const fromCache = Boolean(snapshot.metadata.fromCache);
+    if (!fromCache || !snapshot.empty) {
+      hasReceivedData = true;
     }
-  );
+    onMeta?.({
+      fromCache,
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
+    const items: Conversation[] = [];
+    for (const d of snapshot.docs) {
+      const data = d.data();
+      if (data.contactId !== contactId) continue;
+      items.push({
+        id: d.id,
+        contactId: typeof data.contactId === 'string' ? data.contactId : '',
+        contactName: typeof data.contactName === 'string' ? data.contactName : '',
+        contactMemberId:
+          typeof data.contactMemberId === 'string' ? data.contactMemberId : '',
+        participantUid:
+          typeof data.participantUid === 'string' ? data.participantUid : '',
+        participantName:
+          typeof data.participantName === 'string' ? data.participantName : '',
+        participantEmail:
+          typeof data.participantEmail === 'string' ? data.participantEmail : '',
+        lastMessagePreview:
+          typeof data.lastMessagePreview === 'string'
+            ? data.lastMessagePreview
+            : '',
+        createdAt: toMillis(data.createdAt),
+        updatedAt: toMillis(data.updatedAt),
+      });
+    }
+    items.sort((a, b) => b.updatedAt - a.updatedAt);
+    onData(items);
+  };
+
+  return onSnapshot(q, processSnapshot, (error) => {
+    handleQuerySnapshotError({
+      error,
+      path,
+      q,
+      hasData: () => hasReceivedData,
+      onCacheSnapshot: processSnapshot,
+      onMeta,
+      onError,
+    });
+  });
 }
 
 export function subscribeConversationMessages(
   conversationId: string,
   onData: (messages: ChatMessage[]) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onMeta?: (meta: SnapshotMeta) => void
 ): () => void {
   const path = `conversations/${conversationId}/messages`;
   const q = query(
@@ -678,39 +864,50 @@ export function subscribeConversationMessages(
     orderBy('createdAt', 'asc'),
     limit(100)
   );
+  let hasReceivedData = false;
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items: ChatMessage[] = snapshot.docs.map((d) => {
-        const data = d.data();
-        const type: ChatMessageType =
-          data.type === 'image' || data.type === 'voice' ? data.type : 'text';
-        return {
-          id: d.id,
-          senderUid: typeof data.senderUid === 'string' ? data.senderUid : '',
-          senderName:
-            typeof data.senderName === 'string' ? data.senderName : 'ব্যবহারকারী',
-          senderRole: data.senderRole === 'admin' ? 'admin' : 'user',
-          type,
-          text: typeof data.text === 'string' ? data.text : '',
-          mediaDataUrl:
-            typeof data.mediaDataUrl === 'string' ? data.mediaDataUrl : '',
-          durationSec:
-            typeof data.durationSec === 'number' ? data.durationSec : 0,
-          createdAt: toMillis(data.createdAt),
-        };
-      });
-      onData(items);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+  const processSnapshot = (snapshot: QuerySnapshot<DocumentData>) => {
+    const fromCache = Boolean(snapshot.metadata.fromCache);
+    if (!fromCache || !snapshot.empty) {
+      hasReceivedData = true;
     }
-  );
+    onMeta?.({
+      fromCache,
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
+    const items: ChatMessage[] = snapshot.docs.map((d) => {
+      const data = d.data();
+      const type: ChatMessageType =
+        data.type === 'image' || data.type === 'voice' ? data.type : 'text';
+      return {
+        id: d.id,
+        senderUid: typeof data.senderUid === 'string' ? data.senderUid : '',
+        senderName:
+          typeof data.senderName === 'string' ? data.senderName : 'ব্যবহারকারী',
+        senderRole: data.senderRole === 'admin' ? 'admin' : 'user',
+        type,
+        text: typeof data.text === 'string' ? data.text : '',
+        mediaDataUrl:
+          typeof data.mediaDataUrl === 'string' ? data.mediaDataUrl : '',
+        durationSec:
+          typeof data.durationSec === 'number' ? data.durationSec : 0,
+        createdAt: toMillis(data.createdAt),
+      };
+    });
+    onData(items);
+  };
+
+  return onSnapshot(q, processSnapshot, (error) => {
+    handleQuerySnapshotError({
+      error,
+      path,
+      q,
+      hasData: () => hasReceivedData,
+      onCacheSnapshot: processSnapshot,
+      onMeta,
+      onError,
+    });
+  });
 }
 
 export async function sendChatMessageToFirestore(params: {
@@ -1010,24 +1207,42 @@ function mapQuizQuestionDocs(
   return items;
 }
 
-export async function fetchQuizQuestions(): Promise<QuizQuestionItem[]> {
+export async function fetchQuizQuestions(
+  onMeta?: (meta: SnapshotMeta) => void
+): Promise<QuizQuestionItem[]> {
   const path = 'quizQuestions';
+  const q = query(
+    collection(db, path),
+    orderBy('createdAt', 'asc'),
+    limit(100)
+  );
   try {
-    const q = query(
-      collection(db, path),
-      orderBy('createdAt', 'asc'),
-      limit(100)
-    );
     const snapshot = await getDocs(q);
+    onMeta?.({
+      fromCache: Boolean(snapshot.metadata.fromCache),
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
     return mapQuizQuestionDocs(snapshot.docs);
   } catch (error) {
+    if (isNetworkOrOfflineError(error)) {
+      try {
+        const cached = await getDocsFromCache(q);
+        if (!cached.empty) {
+          onMeta?.({ fromCache: true, hasPendingWrites: false });
+          return mapQuizQuestionDocs(cached.docs);
+        }
+      } catch {
+        // Fall through to structured error
+      }
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
 export function subscribeQuizQuestions(
   onData: (questions: QuizQuestionItem[]) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onMeta?: (meta: SnapshotMeta) => void
 ): () => void {
   const path = 'quizQuestions';
   const q = query(
@@ -1035,20 +1250,31 @@ export function subscribeQuizQuestions(
     orderBy('createdAt', 'asc'),
     limit(100)
   );
+  let hasReceivedData = false;
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      onData(mapQuizQuestionDocs(snapshot.docs));
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+  const processSnapshot = (snapshot: QuerySnapshot<DocumentData>) => {
+    const fromCache = Boolean(snapshot.metadata.fromCache);
+    if (!fromCache || !snapshot.empty) {
+      hasReceivedData = true;
     }
-  );
+    onMeta?.({
+      fromCache,
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
+    onData(mapQuizQuestionDocs(snapshot.docs));
+  };
+
+  return onSnapshot(q, processSnapshot, (error) => {
+    handleQuerySnapshotError({
+      error,
+      path,
+      q,
+      hasData: () => hasReceivedData,
+      onCacheSnapshot: processSnapshot,
+      onMeta,
+      onError,
+    });
+  });
 }
 
 async function uploadQuizMedia(
@@ -1162,51 +1388,63 @@ function isValidFirestoreId(value: unknown): value is string {
 
 export function subscribeUserProfiles(
   onData: (profiles: UserProfile[]) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onMeta?: (meta: SnapshotMeta) => void
 ): () => void {
   const path = 'userProfiles';
   const q = query(collection(db, path), limit(50));
+  let hasReceivedData = false;
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const profiles: UserProfile[] = [];
-
-      for (const d of snapshot.docs) {
-        if (!isValidFirestoreId(d.id)) continue;
-        const data = d.data();
-        const rawClass = data.className;
-        const className: ClassOption | '' =
-          rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
-
-        profiles.push({
-          id: d.id,
-          name: typeof data.name === 'string' ? data.name : '',
-          roll: typeof data.roll === 'string' ? data.roll : '',
-          className,
-          memberId: typeof data.memberId === 'string' ? data.memberId : '',
-          mobile: typeof data.mobile === 'string' ? data.mobile : '',
-          fatherName:
-            typeof data.fatherName === 'string' ? data.fatherName : '',
-          motherName:
-            typeof data.motherName === 'string' ? data.motherName : '',
-          photoDataUrl:
-            typeof data.photoDataUrl === 'string' ? data.photoDataUrl : '',
-          createdAt: toMillis(data.createdAt),
-          updatedAt: toMillis(data.updatedAt),
-        });
-      }
-
-      onData(profiles);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+  const processSnapshot = (snapshot: QuerySnapshot<DocumentData>) => {
+    const fromCache = Boolean(snapshot.metadata.fromCache);
+    if (!fromCache || !snapshot.empty) {
+      hasReceivedData = true;
     }
-  );
+    onMeta?.({
+      fromCache,
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
+    const profiles: UserProfile[] = [];
+
+    for (const d of snapshot.docs) {
+      if (!isValidFirestoreId(d.id)) continue;
+      const data = d.data();
+      const rawClass = data.className;
+      const className: ClassOption | '' =
+        rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
+
+      profiles.push({
+        id: d.id,
+        name: typeof data.name === 'string' ? data.name : '',
+        roll: typeof data.roll === 'string' ? data.roll : '',
+        className,
+        memberId: typeof data.memberId === 'string' ? data.memberId : '',
+        mobile: typeof data.mobile === 'string' ? data.mobile : '',
+        fatherName:
+          typeof data.fatherName === 'string' ? data.fatherName : '',
+        motherName:
+          typeof data.motherName === 'string' ? data.motherName : '',
+        photoDataUrl:
+          typeof data.photoDataUrl === 'string' ? data.photoDataUrl : '',
+        createdAt: toMillis(data.createdAt),
+        updatedAt: toMillis(data.updatedAt),
+      });
+    }
+
+    onData(profiles);
+  };
+
+  return onSnapshot(q, processSnapshot, (error) => {
+    handleQuerySnapshotError({
+      error,
+      path,
+      q,
+      hasData: () => hasReceivedData,
+      onCacheSnapshot: processSnapshot,
+      onMeta,
+      onError,
+    });
+  });
 }
 
 export async function saveUserProfileToFirestore(params: {
@@ -1269,7 +1507,8 @@ export async function saveUserProfileToFirestore(params: {
 export function subscribeTodayQuizLeaderboard(
   dateKey: string,
   onData: (entries: QuizLeaderboardEntry[]) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onMeta?: (meta: SnapshotMeta) => void
 ): () => void {
   const path = 'quizLeaderboard';
   const q = query(
@@ -1277,60 +1516,71 @@ export function subscribeTodayQuizLeaderboard(
     where('dateKey', '==', dateKey),
     limit(50)
   );
+  let hasReceivedData = false;
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items: QuizLeaderboardEntry[] = [];
-      for (const d of snapshot.docs) {
-        const data = d.data();
-        if (data.dateKey !== dateKey) continue;
-        if (!isValidFirestoreId(data.userId)) continue;
-
-        const rawClass = data.className;
-        const className: ClassOption | '' =
-          rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
-
-        items.push({
-          id: d.id,
-          dateKey,
-          userId: data.userId,
-          userName:
-            typeof data.userName === 'string' && data.userName.trim()
-              ? data.userName.trim()
-              : 'ব্যবহারকারী',
-          userRoll: typeof data.userRoll === 'string' ? data.userRoll : '',
-          className,
-          score: typeof data.score === 'number' ? data.score : 0,
-          totalTimeMs:
-            typeof data.totalTimeMs === 'number' ? data.totalTimeMs : 0,
-          correctCount:
-            typeof data.correctCount === 'number' ? data.correctCount : 0,
-          wrongCount:
-            typeof data.wrongCount === 'number' ? data.wrongCount : 0,
-          createdAt: toMillis(data.createdAt),
-          updatedAt: toMillis(data.updatedAt),
-        });
-      }
-
-      items.sort((a, b) => {
-        if (b.score !== a.score) return b.score - a.score;
-        if (a.totalTimeMs !== b.totalTimeMs) {
-          return a.totalTimeMs - b.totalTimeMs;
-        }
-        return a.updatedAt - b.updatedAt;
-      });
-
-      onData(items);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+  const processSnapshot = (snapshot: QuerySnapshot<DocumentData>) => {
+    const fromCache = Boolean(snapshot.metadata.fromCache);
+    if (!fromCache || !snapshot.empty) {
+      hasReceivedData = true;
     }
-  );
+    onMeta?.({
+      fromCache,
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
+    const items: QuizLeaderboardEntry[] = [];
+    for (const d of snapshot.docs) {
+      const data = d.data();
+      if (data.dateKey !== dateKey) continue;
+      if (!isValidFirestoreId(data.userId)) continue;
+
+      const rawClass = data.className;
+      const className: ClassOption | '' =
+        rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
+
+      items.push({
+        id: d.id,
+        dateKey,
+        userId: data.userId,
+        userName:
+          typeof data.userName === 'string' && data.userName.trim()
+            ? data.userName.trim()
+            : 'ব্যবহারকারী',
+        userRoll: typeof data.userRoll === 'string' ? data.userRoll : '',
+        className,
+        score: typeof data.score === 'number' ? data.score : 0,
+        totalTimeMs:
+          typeof data.totalTimeMs === 'number' ? data.totalTimeMs : 0,
+        correctCount:
+          typeof data.correctCount === 'number' ? data.correctCount : 0,
+        wrongCount:
+          typeof data.wrongCount === 'number' ? data.wrongCount : 0,
+        createdAt: toMillis(data.createdAt),
+        updatedAt: toMillis(data.updatedAt),
+      });
+    }
+
+    items.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (a.totalTimeMs !== b.totalTimeMs) {
+        return a.totalTimeMs - b.totalTimeMs;
+      }
+      return a.updatedAt - b.updatedAt;
+    });
+
+    onData(items);
+  };
+
+  return onSnapshot(q, processSnapshot, (error) => {
+    handleQuerySnapshotError({
+      error,
+      path,
+      q,
+      hasData: () => hasReceivedData,
+      onCacheSnapshot: processSnapshot,
+      onMeta,
+      onError,
+    });
+  });
 }
 
 export async function submitQuizLeaderboardScore(params: {
@@ -1437,66 +1687,78 @@ export async function resetTodayQuizLeaderboardFromFirestore(
 
 export function subscribePhotoPosts(
   onData: (posts: PhotoPost[]) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onMeta?: (meta: SnapshotMeta) => void
 ): () => void {
   const path = 'photoPosts';
   const q = query(collection(db, path), limit(15));
+  let hasReceivedData = false;
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items: PhotoPost[] = [];
-      for (const d of snapshot.docs) {
-        const data = d.data();
-        if (!isValidFirestoreId(data.authorId)) continue;
-
-        const rawClass = data.authorClass;
-        const authorClass: ClassOption | '' =
-          rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
-
-        const likedByUserIds: string[] = Array.isArray(data.likedByUserIds)
-          ? data.likedByUserIds.filter((id): id is string =>
-              isValidFirestoreId(id)
-            )
-          : [];
-
-        items.push({
-          id: d.id,
-          authorId: data.authorId,
-          authorName:
-            typeof data.authorName === 'string' && data.authorName.trim()
-              ? data.authorName.trim()
-              : 'ব্যবহারকারী',
-          authorRoll: typeof data.authorRoll === 'string' ? data.authorRoll : '',
-          authorClass,
-          caption: typeof data.caption === 'string' ? data.caption : '',
-          imageDataUrl:
-            typeof data.imageDataUrl === 'string' ? data.imageDataUrl : '',
-          likedByUserIds,
-          likesCount:
-            typeof data.likesCount === 'number'
-              ? data.likesCount
-              : likedByUserIds.length,
-          commentsCount:
-            typeof data.commentsCount === 'number' ? data.commentsCount : 0,
-          sharesCount:
-            typeof data.sharesCount === 'number' ? data.sharesCount : 0,
-          createdAt: toMillis(data.createdAt),
-          updatedAt: toMillis(data.updatedAt),
-        });
-      }
-
-      items.sort((a, b) => b.createdAt - a.createdAt);
-      onData(items);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+  const processSnapshot = (snapshot: QuerySnapshot<DocumentData>) => {
+    const fromCache = Boolean(snapshot.metadata.fromCache);
+    if (!fromCache || !snapshot.empty) {
+      hasReceivedData = true;
     }
-  );
+    onMeta?.({
+      fromCache,
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
+    const items: PhotoPost[] = [];
+    for (const d of snapshot.docs) {
+      const data = d.data();
+      if (!isValidFirestoreId(data.authorId)) continue;
+
+      const rawClass = data.authorClass;
+      const authorClass: ClassOption | '' =
+        rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
+
+      const likedByUserIds: string[] = Array.isArray(data.likedByUserIds)
+        ? data.likedByUserIds.filter((id): id is string =>
+            isValidFirestoreId(id)
+          )
+        : [];
+
+      items.push({
+        id: d.id,
+        authorId: data.authorId,
+        authorName:
+          typeof data.authorName === 'string' && data.authorName.trim()
+            ? data.authorName.trim()
+            : 'ব্যবহারকারী',
+        authorRoll: typeof data.authorRoll === 'string' ? data.authorRoll : '',
+        authorClass,
+        caption: typeof data.caption === 'string' ? data.caption : '',
+        imageDataUrl:
+          typeof data.imageDataUrl === 'string' ? data.imageDataUrl : '',
+        likedByUserIds,
+        likesCount:
+          typeof data.likesCount === 'number'
+            ? data.likesCount
+            : likedByUserIds.length,
+        commentsCount:
+          typeof data.commentsCount === 'number' ? data.commentsCount : 0,
+        sharesCount:
+          typeof data.sharesCount === 'number' ? data.sharesCount : 0,
+        createdAt: toMillis(data.createdAt),
+        updatedAt: toMillis(data.updatedAt),
+      });
+    }
+
+    items.sort((a, b) => b.createdAt - a.createdAt);
+    onData(items);
+  };
+
+  return onSnapshot(q, processSnapshot, (error) => {
+    handleQuerySnapshotError({
+      error,
+      path,
+      q,
+      hasData: () => hasReceivedData,
+      onCacheSnapshot: processSnapshot,
+      onMeta,
+      onError,
+    });
+  });
 }
 
 export async function createPhotoPostInFirestore(params: {
@@ -1620,51 +1882,63 @@ export async function deletePhotoPostFromFirestore(postId: string): Promise<void
 export function subscribePhotoPostComments(
   postId: string,
   onData: (comments: PhotoComment[]) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onMeta?: (meta: SnapshotMeta) => void
 ): () => void {
   const path = `photoPosts/${postId}/comments`;
   const q = query(collection(db, 'photoPosts', postId, 'comments'), limit(100));
+  let hasReceivedData = false;
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items: PhotoComment[] = [];
-      for (const d of snapshot.docs) {
-        const data = d.data();
-        if (!isValidFirestoreId(data.authorId)) continue;
-        const text = typeof data.text === 'string' ? data.text.trim() : '';
-        if (!text) continue;
-
-        const rawClass = data.authorClass;
-        const authorClass: ClassOption | '' =
-          rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
-
-        items.push({
-          id: d.id,
-          postId: typeof data.postId === 'string' ? data.postId : postId,
-          authorId: data.authorId,
-          authorName:
-            typeof data.authorName === 'string' && data.authorName.trim()
-              ? data.authorName.trim()
-              : 'ব্যবহারকারী',
-          authorRoll: typeof data.authorRoll === 'string' ? data.authorRoll : '',
-          authorClass,
-          text,
-          createdAt: toMillis(data.createdAt),
-        });
-      }
-
-      items.sort((a, b) => a.createdAt - b.createdAt);
-      onData(items);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+  const processSnapshot = (snapshot: QuerySnapshot<DocumentData>) => {
+    const fromCache = Boolean(snapshot.metadata.fromCache);
+    if (!fromCache || !snapshot.empty) {
+      hasReceivedData = true;
     }
-  );
+    onMeta?.({
+      fromCache,
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
+    const items: PhotoComment[] = [];
+    for (const d of snapshot.docs) {
+      const data = d.data();
+      if (!isValidFirestoreId(data.authorId)) continue;
+      const text = typeof data.text === 'string' ? data.text.trim() : '';
+      if (!text) continue;
+
+      const rawClass = data.authorClass;
+      const authorClass: ClassOption | '' =
+        rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
+
+      items.push({
+        id: d.id,
+        postId: typeof data.postId === 'string' ? data.postId : postId,
+        authorId: data.authorId,
+        authorName:
+          typeof data.authorName === 'string' && data.authorName.trim()
+            ? data.authorName.trim()
+            : 'ব্যবহারকারী',
+        authorRoll: typeof data.authorRoll === 'string' ? data.authorRoll : '',
+        authorClass,
+        text,
+        createdAt: toMillis(data.createdAt),
+      });
+    }
+
+    items.sort((a, b) => a.createdAt - b.createdAt);
+    onData(items);
+  };
+
+  return onSnapshot(q, processSnapshot, (error) => {
+    handleQuerySnapshotError({
+      error,
+      path,
+      q,
+      hasData: () => hasReceivedData,
+      onCacheSnapshot: processSnapshot,
+      onMeta,
+      onError,
+    });
+  });
 }
 
 export async function addPhotoCommentToFirestore(params: {
@@ -1755,73 +2029,85 @@ export async function deletePhotoCommentFromFirestore(
 
 export function subscribeVideoPosts(
   onData: (videos: VideoPost[]) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onMeta?: (meta: SnapshotMeta) => void
 ): () => void {
   const path = 'videoPosts';
   const q = query(collection(db, path), limit(20));
+  let hasReceivedData = false;
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items: VideoPost[] = [];
-      for (const d of snapshot.docs) {
-        const data = d.data();
-        if (!isValidFirestoreId(data.authorId)) continue;
-        const youtubeVideoId =
-          typeof data.youtubeVideoId === 'string' ? data.youtubeVideoId : '';
-        if (!/^[a-zA-Z0-9_-]{11}$/.test(youtubeVideoId)) continue;
-
-        const rawClass = data.authorClass;
-        const authorClass: ClassOption | '' =
-          rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
-
-        const likedByUserIds: string[] = Array.isArray(data.likedByUserIds)
-          ? data.likedByUserIds.filter((id): id is string =>
-              isValidFirestoreId(id)
-            )
-          : [];
-
-        items.push({
-          id: d.id,
-          authorId: data.authorId,
-          authorName:
-            typeof data.authorName === 'string' && data.authorName.trim()
-              ? data.authorName.trim()
-              : 'ব্যবহারকারী',
-          authorRoll: typeof data.authorRoll === 'string' ? data.authorRoll : '',
-          authorClass,
-          title: typeof data.title === 'string' ? data.title : '',
-          youtubeUrl:
-            typeof data.youtubeUrl === 'string'
-              ? data.youtubeUrl
-              : `https://www.youtube.com/watch?v=${youtubeVideoId}`,
-          youtubeVideoId,
-          isShort: data.isShort === true,
-          likedByUserIds,
-          likesCount:
-            typeof data.likesCount === 'number'
-              ? data.likesCount
-              : likedByUserIds.length,
-          commentsCount:
-            typeof data.commentsCount === 'number' ? data.commentsCount : 0,
-          sharesCount:
-            typeof data.sharesCount === 'number' ? data.sharesCount : 0,
-          createdAt: toMillis(data.createdAt),
-          updatedAt: toMillis(data.updatedAt),
-        });
-      }
-
-      items.sort((a, b) => b.createdAt - a.createdAt);
-      onData(items);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+  const processSnapshot = (snapshot: QuerySnapshot<DocumentData>) => {
+    const fromCache = Boolean(snapshot.metadata.fromCache);
+    if (!fromCache || !snapshot.empty) {
+      hasReceivedData = true;
     }
-  );
+    onMeta?.({
+      fromCache,
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
+    const items: VideoPost[] = [];
+    for (const d of snapshot.docs) {
+      const data = d.data();
+      if (!isValidFirestoreId(data.authorId)) continue;
+      const youtubeVideoId =
+        typeof data.youtubeVideoId === 'string' ? data.youtubeVideoId : '';
+      if (!/^[a-zA-Z0-9_-]{11}$/.test(youtubeVideoId)) continue;
+
+      const rawClass = data.authorClass;
+      const authorClass: ClassOption | '' =
+        rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
+
+      const likedByUserIds: string[] = Array.isArray(data.likedByUserIds)
+        ? data.likedByUserIds.filter((id): id is string =>
+            isValidFirestoreId(id)
+          )
+        : [];
+
+      items.push({
+        id: d.id,
+        authorId: data.authorId,
+        authorName:
+          typeof data.authorName === 'string' && data.authorName.trim()
+            ? data.authorName.trim()
+            : 'ব্যবহারকারী',
+        authorRoll: typeof data.authorRoll === 'string' ? data.authorRoll : '',
+        authorClass,
+        title: typeof data.title === 'string' ? data.title : '',
+        youtubeUrl:
+          typeof data.youtubeUrl === 'string'
+            ? data.youtubeUrl
+            : `https://www.youtube.com/watch?v=${youtubeVideoId}`,
+        youtubeVideoId,
+        isShort: data.isShort === true,
+        likedByUserIds,
+        likesCount:
+          typeof data.likesCount === 'number'
+            ? data.likesCount
+            : likedByUserIds.length,
+        commentsCount:
+          typeof data.commentsCount === 'number' ? data.commentsCount : 0,
+        sharesCount:
+          typeof data.sharesCount === 'number' ? data.sharesCount : 0,
+        createdAt: toMillis(data.createdAt),
+        updatedAt: toMillis(data.updatedAt),
+      });
+    }
+
+    items.sort((a, b) => b.createdAt - a.createdAt);
+    onData(items);
+  };
+
+  return onSnapshot(q, processSnapshot, (error) => {
+    handleQuerySnapshotError({
+      error,
+      path,
+      q,
+      hasData: () => hasReceivedData,
+      onCacheSnapshot: processSnapshot,
+      onMeta,
+      onError,
+    });
+  });
 }
 
 export async function createVideoPostInFirestore(params: {
@@ -1945,51 +2231,63 @@ export async function deleteVideoPostFromFirestore(
 export function subscribeVideoComments(
   videoId: string,
   onData: (comments: VideoComment[]) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onMeta?: (meta: SnapshotMeta) => void
 ): () => void {
   const path = `videoPosts/${videoId}/comments`;
   const q = query(collection(db, 'videoPosts', videoId, 'comments'), limit(100));
+  let hasReceivedData = false;
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items: VideoComment[] = [];
-      for (const d of snapshot.docs) {
-        const data = d.data();
-        if (!isValidFirestoreId(data.authorId)) continue;
-        const text = typeof data.text === 'string' ? data.text.trim() : '';
-        if (!text) continue;
-
-        const rawClass = data.authorClass;
-        const authorClass: ClassOption | '' =
-          rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
-
-        items.push({
-          id: d.id,
-          videoId: typeof data.videoId === 'string' ? data.videoId : videoId,
-          authorId: data.authorId,
-          authorName:
-            typeof data.authorName === 'string' && data.authorName.trim()
-              ? data.authorName.trim()
-              : 'ব্যবহারকারী',
-          authorRoll: typeof data.authorRoll === 'string' ? data.authorRoll : '',
-          authorClass,
-          text,
-          createdAt: toMillis(data.createdAt),
-        });
-      }
-
-      items.sort((a, b) => a.createdAt - b.createdAt);
-      onData(items);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+  const processSnapshot = (snapshot: QuerySnapshot<DocumentData>) => {
+    const fromCache = Boolean(snapshot.metadata.fromCache);
+    if (!fromCache || !snapshot.empty) {
+      hasReceivedData = true;
     }
-  );
+    onMeta?.({
+      fromCache,
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
+    const items: VideoComment[] = [];
+    for (const d of snapshot.docs) {
+      const data = d.data();
+      if (!isValidFirestoreId(data.authorId)) continue;
+      const text = typeof data.text === 'string' ? data.text.trim() : '';
+      if (!text) continue;
+
+      const rawClass = data.authorClass;
+      const authorClass: ClassOption | '' =
+        rawClass === '' || isValidClassName(rawClass) ? rawClass : '';
+
+      items.push({
+        id: d.id,
+        videoId: typeof data.videoId === 'string' ? data.videoId : videoId,
+        authorId: data.authorId,
+        authorName:
+          typeof data.authorName === 'string' && data.authorName.trim()
+            ? data.authorName.trim()
+            : 'ব্যবহারকারী',
+        authorRoll: typeof data.authorRoll === 'string' ? data.authorRoll : '',
+        authorClass,
+        text,
+        createdAt: toMillis(data.createdAt),
+      });
+    }
+
+    items.sort((a, b) => a.createdAt - b.createdAt);
+    onData(items);
+  };
+
+  return onSnapshot(q, processSnapshot, (error) => {
+    handleQuerySnapshotError({
+      error,
+      path,
+      q,
+      hasData: () => hasReceivedData,
+      onCacheSnapshot: processSnapshot,
+      onMeta,
+      onError,
+    });
+  });
 }
 
 export async function addVideoCommentToFirestore(params: {
@@ -2088,44 +2386,56 @@ const AI_HOME_CONFIG_PATH = 'appConfig/ai_home';
 
 export function subscribeAiHomeConfig(
   onData: (config: AiHomeConfig) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onMeta?: (meta: SnapshotMeta) => void
 ): () => void {
   const ref = doc(db, 'appConfig', 'ai_home');
+  let hasReceivedData = false;
 
-  return onSnapshot(
-    ref,
-    (snapshot) => {
-      if (!snapshot.exists()) {
-        onData(DEFAULT_AI_HOME_CONFIG);
-        return;
-      }
-      const data = snapshot.data();
-      onData(
-        sanitizeAiHomeConfig({
-          welcomeTitle:
-            typeof data.welcomeTitle === 'string'
-              ? data.welcomeTitle
-              : DEFAULT_AI_HOME_CONFIG.welcomeTitle,
-          welcomeSubtitle:
-            typeof data.welcomeSubtitle === 'string'
-              ? data.welcomeSubtitle
-              : DEFAULT_AI_HOME_CONFIG.welcomeSubtitle,
-          starterPrompts: Array.isArray(data.starterPrompts)
-            ? data.starterPrompts.filter(
-                (p): p is string => typeof p === 'string'
-              )
-            : DEFAULT_AI_HOME_CONFIG.starterPrompts,
-        })
-      );
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.GET, AI_HOME_CONFIG_PATH);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+  const processSnapshot = (snapshot: DocumentSnapshot<DocumentData>) => {
+    const fromCache = Boolean(snapshot.metadata.fromCache);
+    if (!fromCache || snapshot.exists()) {
+      hasReceivedData = true;
     }
-  );
+    onMeta?.({
+      fromCache,
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
+    if (!snapshot.exists()) {
+      onData(DEFAULT_AI_HOME_CONFIG);
+      return;
+    }
+    const data = snapshot.data();
+    onData(
+      sanitizeAiHomeConfig({
+        welcomeTitle:
+          typeof data.welcomeTitle === 'string'
+            ? data.welcomeTitle
+            : DEFAULT_AI_HOME_CONFIG.welcomeTitle,
+        welcomeSubtitle:
+          typeof data.welcomeSubtitle === 'string'
+            ? data.welcomeSubtitle
+            : DEFAULT_AI_HOME_CONFIG.welcomeSubtitle,
+        starterPrompts: Array.isArray(data.starterPrompts)
+          ? data.starterPrompts.filter(
+              (p): p is string => typeof p === 'string'
+            )
+          : DEFAULT_AI_HOME_CONFIG.starterPrompts,
+      })
+    );
+  };
+
+  return onSnapshot(ref, processSnapshot, (error) => {
+    handleDocSnapshotError({
+      error,
+      path: AI_HOME_CONFIG_PATH,
+      ref,
+      hasData: () => hasReceivedData,
+      onCacheSnapshot: processSnapshot,
+      onMeta,
+      onError,
+    });
+  });
 }
 
 export async function saveAiHomeConfigToFirestore(
@@ -2155,3 +2465,102 @@ export async function saveAiHomeConfigToFirestore(
     handleFirestoreError(error, OperationType.WRITE, AI_HOME_CONFIG_PATH);
   }
 }
+
+const HOME_NOTICE_CONFIG_PATH = 'appConfig/home_notice';
+
+export function subscribeHomeNoticeConfig(
+  onData: (config: HomeNoticeConfig) => void,
+  onError: (err: Error) => void,
+  onMeta?: (meta: SnapshotMeta) => void
+): () => void {
+  const ref = doc(db, 'appConfig', 'home_notice');
+  let hasReceivedData = false;
+
+  const processSnapshot = (snapshot: DocumentSnapshot<DocumentData>) => {
+    const fromCache = Boolean(snapshot.metadata.fromCache);
+    if (!fromCache || snapshot.exists()) {
+      hasReceivedData = true;
+    }
+    onMeta?.({
+      fromCache,
+      hasPendingWrites: Boolean(snapshot.metadata.hasPendingWrites),
+    });
+    if (!snapshot.exists()) {
+      onData(DEFAULT_HOME_NOTICE_CONFIG);
+      return;
+    }
+    const data = snapshot.data();
+    onData(
+      sanitizeHomeNoticeConfig({
+        enabled:
+          typeof data.enabled === 'boolean'
+            ? data.enabled
+            : DEFAULT_HOME_NOTICE_CONFIG.enabled,
+        title:
+          typeof data.title === 'string'
+            ? data.title
+            : DEFAULT_HOME_NOTICE_CONFIG.title,
+        subtitle: typeof data.subtitle === 'string' ? data.subtitle : '',
+        bannerText:
+          typeof data.bannerText === 'string'
+            ? data.bannerText
+            : DEFAULT_HOME_NOTICE_CONFIG.bannerText,
+        body:
+          typeof data.body === 'string'
+            ? data.body
+            : DEFAULT_HOME_NOTICE_CONFIG.body,
+        startAt: typeof data.startAt === 'string' ? data.startAt : '',
+        endAt: typeof data.endAt === 'string' ? data.endAt : '',
+      })
+    );
+  };
+
+  return onSnapshot(ref, processSnapshot, (error) => {
+    handleDocSnapshotError({
+      error,
+      path: HOME_NOTICE_CONFIG_PATH,
+      ref,
+      hasData: () => hasReceivedData,
+      onCacheSnapshot: processSnapshot,
+      onMeta,
+      onError,
+    });
+  });
+}
+
+export async function saveHomeNoticeConfigToFirestore(
+  config: HomeNoticeConfig
+): Promise<void> {
+  const clean = sanitizeHomeNoticeConfig(config);
+  const ref = doc(db, 'appConfig', 'home_notice');
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        enabled: clean.enabled,
+        title: clean.title,
+        subtitle: clean.subtitle,
+        bannerText: clean.bannerText,
+        body: clean.body,
+        startAt: clean.startAt,
+        endAt: clean.endAt,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        enabled: clean.enabled,
+        title: clean.title,
+        subtitle: clean.subtitle,
+        bannerText: clean.bannerText,
+        body: clean.body,
+        startAt: clean.startAt,
+        endAt: clean.endAt,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, HOME_NOTICE_CONFIG_PATH);
+  }
+}
+

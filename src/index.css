@@ -14,8 +14,19 @@
 @layer base {
   :root {
     --app-keyboard-inset: 0px;
+    --app-vvh: 100vh;
     --app-vvh: 100dvh;
     --app-bottom-space: 92px;
+    color-scheme: light;
+  }
+  html,
+  body,
+  #root {
+    background-color: #f8fafc;
+    color: #0f172a;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overscroll-behavior-y: none;
   }
   html,
   body {
@@ -23,14 +34,21 @@
   }
   body {
     font-family: "Shurjo", "Noto Serif Bengali", serif;
-    background-color: #f8fafc;
-    color: #0f172a;
     margin: 0;
   }
   html:fullscreen,
   html:-webkit-full-screen {
     background-color: #f8fafc;
     overflow-y: auto;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  html,
+  body,
+  #root {
+    background-color: #f8fafc;
+    color: #0f172a;
   }
 }
 
@@ -86,8 +104,9 @@
 }
 
 @layer utilities {
-  .fixed.inset-0 {
-    bottom: var(--app-keyboard-inset, 0px);
+  .min-h-app-screen {
+    min-height: 100vh;
+    min-height: 100dvh;
   }
   .animate-comment-backdrop {
     animation: comment-backdrop-in 200ms ease-out both;

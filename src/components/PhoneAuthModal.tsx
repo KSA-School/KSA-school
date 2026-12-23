@@ -310,10 +310,6 @@ export default function PhoneAuthModal({
 
   if (!isOpen) return null;
 
-  const displayPhone = normalizedPhone.startsWith('+880')
-    ? normalizedPhone.slice(3)
-    : normalizedPhone || phoneInput.trim();
-
   const handlePhoneSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -646,12 +642,12 @@ export default function PhoneAuthModal({
                   : 'আপনার মোবাইল নম্বর দিয়ে লগইন করুন')}
               {step === 'otp' &&
                 (cooldownSec > 0
-                  ? `${displayPhone} নম্বরে পাঠানো হচ্ছে · ${toBengaliDigits(cooldownSec)} সে.`
-                  : `${displayPhone} নম্বরে আসা ৬ সংখ্যার OTP কোড দিন`)}
+                  ? `আপনার নম্বরে পাঠানো হচ্ছে · ${toBengaliDigits(cooldownSec)} সে.`
+                  : 'আপনার নম্বরে আসা ৬ সংখ্যার OTP কোড দিন')}
               {step === 'set-password' &&
-                `${displayPhone} · পরেরবার এই ৬ ঘরের পাসওয়ার্ড দিয়েই লগইন করবেন`}
+                'পরেরবার এই ৬ ঘরের পাসওয়ার্ড দিয়েই লগইন করবেন'}
               {step === 'password' &&
-                `${displayPhone} · OTP ছাড়াই আপনার পাসওয়ার্ড দিয়ে প্রবেশ করুন`}
+                'OTP ছাড়াই আপনার পাসওয়ার্ড দিয়ে প্রবেশ করুন'}
             </p>
           </div>
         </div>

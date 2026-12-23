@@ -23,8 +23,10 @@ import {
   Video,
   Volume2,
   VolumeX,
+  WifiOff,
   X,
 } from 'lucide-react';
+import { isNetworkOrOfflineError } from '../firebase';
 import {
   getAvatarColorClass,
   getUserProfileDisplayName,
@@ -83,6 +85,9 @@ interface PhotoPostsViewProps {
   photoUploadTrigger?: number;
   onFeedScroll?: (direction: 'up' | 'down') => void;
   onOverlayChange?: (isOpen: boolean) => void;
+  isOfflineData?: boolean;
+  dataError?: string | null;
+  onRetryLoad?: () => void;
 }
 
 const YOUTUBE_ID_PATTERN = /^[a-zA-Z0-9_-]{11}$/;
@@ -133,19 +138,31 @@ function PhotoCommentsSheet({
 }: PhotoCommentsSheetProps) {
   const [comments, setComments] = useState<PhotoComment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isUsingCache, setIsUsingCache] = useState(false);
+  const [commentsError, setCommentsError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
   const [commentText, setCommentText] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const touchStartYRef = useRef<number | null>(null);
   const shouldScrollToBottomRef = useRef(false);
+  const commentsCountRef = useRef(0);
+
+  useEffect(() => {
+    commentsCountRef.current = comments.length;
+  }, [comments.length]);
 
   useEffect(() => {
     setIsLoading(true);
+    setCommentsError(null);
     const unsub = subscribePhotoPostComments(
       post.id,
       (items) => {
+        commentsCountRef.current = items.length;
         setComments(items);
         setIsLoading(false);
+        setCommentsError(null);
         if (shouldScrollToBottomRef.current) {
           shouldScrollToBottomRef.current = false;
           requestAnimationFrame(() => {
@@ -157,11 +174,23 @@ function PhotoCommentsSheet({
       },
       (err) => {
         setIsLoading(false);
+        if (isNetworkOrOfflineError(err)) {
+          if (commentsCountRef.current > 0) {
+            setIsUsingCache(true);
+            setCommentsError(null);
+            return;
+          }
+          setCommentsError('ইন্টারনেট সংযোগ নেই। সংরক্ষিত মন্তব্য পাওয়া যায়নি।');
+          return;
+        }
         onError(err);
+      },
+      (meta) => {
+        setIsUsingCache(meta.fromCache);
       }
     );
     return () => unsub();
-  }, [post.id, onError]);
+  }, [post.id, onError, retryKey]);
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -186,6 +215,7 @@ function PhotoCommentsSheet({
     if (!clean || isSubmitting) return;
 
     setIsSubmitting(true);
+    setActionError(null);
     shouldScrollToBottomRef.current = true;
     try {
       await addPhotoCommentToFirestore({
@@ -199,17 +229,26 @@ function PhotoCommentsSheet({
       setCommentText('');
     } catch (err) {
       shouldScrollToBottomRef.current = false;
-      onError(err instanceof Error ? err : new Error(String(err)));
+      if (isNetworkOrOfflineError(err)) {
+        setActionError('ইন্টারনেট সংযোগ নেই। সংযোগ ফিরে এলে মন্তব্য পাঠান।');
+      } else {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleDeleteComment = async (commentId: string) => {
+    setActionError(null);
     try {
       await deletePhotoCommentFromFirestore(post.id, commentId);
     } catch (err) {
-      onError(err instanceof Error ? err : new Error(String(err)));
+      if (isNetworkOrOfflineError(err)) {
+        setActionError('ইন্টারনেট সংযোগ নেই। মন্তব্যটি এখন মুছা যায়নি।');
+      } else {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
     }
   };
 
@@ -400,14 +439,47 @@ function PhotoCommentsSheet({
           ref={listRef}
           className="flex-1 overflow-y-auto px-4 sm:px-5 py-3.5 bg-slate-50/70 flex flex-col gap-3"
         >
+          {isUsingCache && comments.length > 0 && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="self-center inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200/80 px-3 py-1 text-[11px] font-medium text-amber-800"
+            >
+              <WifiOff className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>অফলাইন ডেটা দেখানো হচ্ছে</span>
+            </div>
+          )}
+          {actionError && (
+            <p
+              role="alert"
+              className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-center"
+            >
+              {actionError}
+            </p>
+          )}
           {isLoading ? (
             <p className="text-xs text-slate-500 text-center py-6">
               মন্তব্য লোড হচ্ছে...
             </p>
           ) : comments.length === 0 ? (
-            <p className="text-xs sm:text-sm text-slate-500 text-center py-10">
-              এখনো কোনো মন্তব্য নেই। প্রথম মন্তব্যটি লিখুন।
-            </p>
+            commentsError ? (
+              <div className="flex flex-col items-center justify-center gap-2.5 py-8 text-center">
+                <p className="text-xs sm:text-sm text-slate-600">
+                  {commentsError}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setRetryKey((prev) => prev + 1)}
+                  className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  পুনরায় চেষ্টা করুন
+                </button>
+              </div>
+            ) : (
+              <p className="text-xs sm:text-sm text-slate-500 text-center py-10">
+                এখনো কোনো মন্তব্য নেই। প্রথম মন্তব্যটি লিখুন।
+              </p>
+            )
           ) : (
             comments.map((comment) => {
               const matched = profiles.find((p) => p.id === comment.authorId);
@@ -540,24 +612,48 @@ function VideoCommentsDrawer({
 }: VideoCommentsDrawerProps) {
   const [comments, setComments] = useState<VideoComment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isUsingCache, setIsUsingCache] = useState(false);
+  const [commentsError, setCommentsError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
   const [commentText, setCommentText] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const commentsCountRef = useRef(0);
+
+  useEffect(() => {
+    commentsCountRef.current = comments.length;
+  }, [comments.length]);
 
   useEffect(() => {
     setIsLoading(true);
+    setCommentsError(null);
     const unsub = subscribeVideoComments(
       video.id,
       (items) => {
+        commentsCountRef.current = items.length;
         setComments(items);
         setIsLoading(false);
+        setCommentsError(null);
       },
       (err) => {
         setIsLoading(false);
+        if (isNetworkOrOfflineError(err)) {
+          if (commentsCountRef.current > 0) {
+            setIsUsingCache(true);
+            setCommentsError(null);
+            return;
+          }
+          setCommentsError('ইন্টারনেট সংযোগ নেই। সংরক্ষিত মন্তব্য পাওয়া যায়নি।');
+          return;
+        }
         onError(err);
+      },
+      (meta) => {
+        setIsUsingCache(meta.fromCache);
       }
     );
     return () => unsub();
-  }, [video.id, onError]);
+  }, [video.id, onError, retryKey]);
 
   useEffect(() => {
     const handleEsc = (event: KeyboardEvent) => {
@@ -575,6 +671,7 @@ function VideoCommentsDrawer({
     if (!clean || isSubmitting) return;
 
     setIsSubmitting(true);
+    setActionError(null);
     try {
       await addVideoCommentToFirestore({
         videoId: video.id,
@@ -586,17 +683,26 @@ function VideoCommentsDrawer({
       });
       setCommentText('');
     } catch (err) {
-      onError(err instanceof Error ? err : new Error(String(err)));
+      if (isNetworkOrOfflineError(err)) {
+        setActionError('ইন্টারনেট সংযোগ নেই। সংযোগ ফিরে এলে মন্তব্য পাঠান।');
+      } else {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleDeleteComment = async (commentId: string) => {
+    setActionError(null);
     try {
       await deleteVideoCommentFromFirestore(video.id, commentId);
     } catch (err) {
-      onError(err instanceof Error ? err : new Error(String(err)));
+      if (isNetworkOrOfflineError(err)) {
+        setActionError('ইন্টারনেট সংযোগ নেই। মন্তব্যটি এখন মুছা যায়নি।');
+      } else {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
     }
   };
 
@@ -643,14 +749,47 @@ function VideoCommentsDrawer({
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 flex flex-col gap-3 bg-slate-50/70">
+          {isUsingCache && comments.length > 0 && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="self-center inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200/80 px-3 py-1 text-[11px] font-medium text-amber-800"
+            >
+              <WifiOff className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>অফলাইন ডেটা দেখানো হচ্ছে</span>
+            </div>
+          )}
+          {actionError && (
+            <p
+              role="alert"
+              className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-center"
+            >
+              {actionError}
+            </p>
+          )}
           {isLoading ? (
             <p className="text-xs text-slate-500 text-center py-6">
               মন্তব্য লোড হচ্ছে...
             </p>
           ) : comments.length === 0 ? (
-            <p className="text-xs sm:text-sm text-slate-500 text-center py-8">
-              এখনো কোনো মন্তব্য নেই। প্রথম মন্তব্যটি লিখুন।
-            </p>
+            commentsError ? (
+              <div className="flex flex-col items-center justify-center gap-2.5 py-8 text-center">
+                <p className="text-xs sm:text-sm text-slate-600">
+                  {commentsError}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setRetryKey((prev) => prev + 1)}
+                  className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  পুনরায় চেষ্টা করুন
+                </button>
+              </div>
+            ) : (
+              <p className="text-xs sm:text-sm text-slate-500 text-center py-8">
+                এখনো কোনো মন্তব্য নেই। প্রথম মন্তব্যটি লিখুন।
+              </p>
+            )
           ) : (
             comments.map((comment) => {
               const matched = profiles.find((p) => p.id === comment.authorId);
@@ -780,6 +919,9 @@ export default function PhotoPostsView({
   photoUploadTrigger = 0,
   onFeedScroll,
   onOverlayChange,
+  isOfflineData = false,
+  dataError = null,
+  onRetryLoad,
 }: PhotoPostsViewProps) {
   const [internalTab, setInternalTab] = useState<FeedTab>('posts');
   const activeTab = controlledTab ?? internalTab;
@@ -820,6 +962,7 @@ export default function PhotoPostsView({
   const [shareToastByKey, setShareToastByKey] = useState<
     Record<string, string>
   >({});
+  const [feedNotice, setFeedNotice] = useState<string | null>(null);
   const [brokenPhotoIds, setBrokenPhotoIds] = useState<Record<string, boolean>>(
     {}
   );
@@ -1450,6 +1593,13 @@ export default function PhotoPostsView({
     }
   };
 
+  const showFeedNotice = (message: string) => {
+    setFeedNotice(message);
+    window.setTimeout(() => {
+      setFeedNotice((curr) => (curr === message ? null : curr));
+    }, 3200);
+  };
+
   const handleToggleLike = async (postId: string) => {
     const key = `post-${postId}`;
     if (likingItemId === key) return;
@@ -1457,7 +1607,11 @@ export default function PhotoPostsView({
     try {
       await onToggleLike(postId, activeUser.id);
     } catch (err) {
-      onError(err instanceof Error ? err : new Error(String(err)));
+      if (isNetworkOrOfflineError(err)) {
+        showFeedNotice('ইন্টারনেট সংযোগ নেই। সংযোগ এলে আবার চেষ্টা করুন।');
+      } else {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
     } finally {
       setLikingItemId((curr) => (curr === key ? null : curr));
     }
@@ -1470,7 +1624,11 @@ export default function PhotoPostsView({
     try {
       await onToggleVideoLike(videoId, activeUser.id);
     } catch (err) {
-      onError(err instanceof Error ? err : new Error(String(err)));
+      if (isNetworkOrOfflineError(err)) {
+        showFeedNotice('ইন্টারনেট সংযোগ নেই। সংযোগ এলে আবার চেষ্টা করুন।');
+      } else {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
     } finally {
       setLikingItemId((curr) => (curr === key ? null : curr));
     }
@@ -1551,7 +1709,9 @@ export default function PhotoPostsView({
       try {
         await params.onShared();
       } catch (err) {
-        onError(err instanceof Error ? err : new Error(String(err)));
+        if (!isNetworkOrOfflineError(err)) {
+          onError(err instanceof Error ? err : new Error(String(err)));
+        }
       }
     }
   };
@@ -1596,7 +1756,11 @@ export default function PhotoPostsView({
       setConfirmDeleteKey(null);
       setActiveCommentPostId((curr) => (curr === postId ? null : curr));
     } catch (err) {
-      onError(err instanceof Error ? err : new Error(String(err)));
+      if (isNetworkOrOfflineError(err)) {
+        showFeedNotice('ইন্টারনেট সংযোগ নেই। পোস্টটি এখন মুছা যায়নি।');
+      } else {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
     }
   };
 
@@ -1606,7 +1770,11 @@ export default function PhotoPostsView({
       setConfirmDeleteKey(null);
       setActiveCommentVideoId((curr) => (curr === videoId ? null : curr));
     } catch (err) {
-      onError(err instanceof Error ? err : new Error(String(err)));
+      if (isNetworkOrOfflineError(err)) {
+        showFeedNotice('ইন্টারনেট সংযোগ নেই। ভিডিওটি এখন মুছা যায়নি।');
+      } else {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
     }
   };
 
@@ -1666,21 +1834,67 @@ export default function PhotoPostsView({
             </button>
           </div>
 
+          {isOfflineData && posts.length > 0 && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="self-center inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200/80 px-3 py-1 text-[11px] font-medium text-amber-800"
+            >
+              <WifiOff className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>অফলাইন ডেটা দেখানো হচ্ছে</span>
+            </div>
+          )}
+
+          {feedNotice && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="self-center rounded-xl bg-slate-900 text-white px-3.5 py-2 text-xs font-medium shadow-sm"
+            >
+              {feedNotice}
+            </div>
+          )}
+
           {/* Seamless Infinitely Looping Photo Posts Feed */}
           {posts.length === 0 ? (
-            <div className="bg-white border border-slate-200/95 rounded-2xl py-14 px-6 flex flex-col items-center justify-center text-center gap-3 shadow-[0_8px_22px_-8px_rgba(15,23,42,0.1)]">
-              <div className="w-14 h-14 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
-                <ImagePlus className="w-7 h-7" aria-hidden="true" />
+            dataError ? (
+              <div className="bg-white border border-slate-200/95 rounded-2xl py-14 px-6 flex flex-col items-center justify-center text-center gap-3 shadow-[0_8px_22px_-8px_rgba(15,23,42,0.1)]">
+                <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center">
+                  <WifiOff className="w-7 h-7" aria-hidden="true" />
+                </div>
+                <div className="flex flex-col gap-1 max-w-xs">
+                  <p className="text-base font-semibold text-slate-900">
+                    পোস্ট লোড করা যায়নি
+                  </p>
+                  <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
+                    {dataError}
+                  </p>
+                </div>
+                {onRetryLoad && (
+                  <button
+                    type="button"
+                    onClick={onRetryLoad}
+                    className="mt-1 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    পুনরায় চেষ্টা করুন
+                  </button>
+                )}
               </div>
-              <div className="flex flex-col gap-1 max-w-xs">
-                <p className="text-base font-semibold text-slate-900">
-                  এখনো কোনো পোস্ট করা হয়নি
-                </p>
-                <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
-                  ওপরের লাইনে লিখে অথবা ছবির আইকনে চাপ দিয়ে প্রথম পোস্টটি করুন।
-                </p>
+            ) : (
+              <div className="bg-white border border-slate-200/95 rounded-2xl py-14 px-6 flex flex-col items-center justify-center text-center gap-3 shadow-[0_8px_22px_-8px_rgba(15,23,42,0.1)]">
+                <div className="w-14 h-14 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
+                  <ImagePlus className="w-7 h-7" aria-hidden="true" />
+                </div>
+                <div className="flex flex-col gap-1 max-w-xs">
+                  <p className="text-base font-semibold text-slate-900">
+                    এখনো কোনো পোস্ট করা হয়নি
+                  </p>
+                  <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
+                    ওপরের লাইনে লিখে অথবা ছবির আইকনে চাপ দিয়ে প্রথম পোস্টটি করুন।
+                  </p>
+                </div>
               </div>
-            </div>
+            )
           ) : (
             <div className="flex flex-col gap-5">
               {Array.from({ length: postLoopCycles }, (_, cycleIdx) =>
@@ -1951,28 +2165,63 @@ export default function PhotoPostsView({
       ) : (
         /* Full-Screen Scroll-Snap YouTube Video Feed */
         <div className="fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden">
-          {videos.length === 0 ? (
-            <div className="flex-1 w-full h-[100dvh] flex flex-col items-center justify-center px-6 text-center gap-4 bg-slate-950">
-              <div className="w-16 h-16 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center">
-                <Video className="w-8 h-8" aria-hidden="true" />
-              </div>
-              <div className="flex flex-col gap-1.5 max-w-xs">
-                <p className="text-lg font-semibold text-white">
-                  এখনো কোনো ভিডিও আপলোড করা হয়নি
-                </p>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                  নিচের আপলোড বাটনে চাপ দিয়ে ভিডিওর লিংক দিন।
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleOpenUploadModal('video')}
-                className="min-h-[46px] px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>নতুন ভিডিও যোগ করুন</span>
-              </button>
+          {isOfflineData && videos.length > 0 && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-none fixed top-3 left-1/2 -translate-x-1/2 z-[55] inline-flex items-center gap-1.5 rounded-full bg-slate-900/80 border border-white/15 px-3 py-1 text-[11px] font-medium text-amber-200 backdrop-blur-xs"
+            >
+              <WifiOff className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>অফলাইন ডেটা দেখানো হচ্ছে</span>
             </div>
+          )}
+          {videos.length === 0 ? (
+            dataError ? (
+              <div className="flex-1 w-full h-[100dvh] flex flex-col items-center justify-center px-6 text-center gap-4 bg-slate-950">
+                <div className="w-16 h-16 rounded-2xl bg-amber-500/15 text-amber-300 flex items-center justify-center">
+                  <WifiOff className="w-8 h-8" aria-hidden="true" />
+                </div>
+                <div className="flex flex-col gap-1.5 max-w-xs">
+                  <p className="text-lg font-semibold text-white">
+                    ভিডিও লোড করা যায়নি
+                  </p>
+                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                    {dataError}
+                  </p>
+                </div>
+                {onRetryLoad && (
+                  <button
+                    type="button"
+                    onClick={onRetryLoad}
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-white text-slate-900 hover:bg-slate-100 text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    পুনরায় চেষ্টা করুন
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="flex-1 w-full h-[100dvh] flex flex-col items-center justify-center px-6 text-center gap-4 bg-slate-950">
+                <div className="w-16 h-16 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center">
+                  <Video className="w-8 h-8" aria-hidden="true" />
+                </div>
+                <div className="flex flex-col gap-1.5 max-w-xs">
+                  <p className="text-lg font-semibold text-white">
+                    এখনো কোনো ভিডিও আপলোড করা হয়নি
+                  </p>
+                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                    নিচের আপলোড বাটনে চাপ দিয়ে ভিডিওর লিংক দিন।
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleOpenUploadModal('video')}
+                  className="min-h-[46px] px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>নতুন ভিডিও যোগ করুন</span>
+                </button>
+              </div>
+            )
           ) : (
             <div
               ref={videoScrollRef}

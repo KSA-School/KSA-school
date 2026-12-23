@@ -7,9 +7,7 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, GraduationCap, Loader2, Menu, X } from 'lucide-react';
 import type { AdminSubPage } from './components/AdminPanel';
 import AiChatPage from './components/AiChatPage';
-import BookDistributionNoticeModal, {
-  isBookDistributionNoticeActive,
-} from './components/BookDistributionNoticeModal';
+import BookDistributionNoticeModal from './components/BookDistributionNoticeModal';
 import ChatView from './components/ChatView';
 import ContactPage from './components/ContactPage';
 import FloatingBottomNav, {
@@ -51,6 +49,7 @@ import {
   resetQuizLeaderboardEntryFromFirestore,
   resetTodayQuizLeaderboardFromFirestore,
   saveAiHomeConfigToFirestore,
+  saveHomeNoticeConfigToFirestore,
   saveMarksheetToFirestore,
   saveUserProfileToFirestore,
   fetchContacts,
@@ -58,6 +57,7 @@ import {
   fetchQuizQuestions,
   subscribeAiHomeConfig,
   subscribeDirectoryEntries,
+  subscribeHomeNoticeConfig,
   subscribeMarksheets,
   subscribePhotoPosts,
   subscribeTodayQuizLeaderboard,
@@ -68,11 +68,19 @@ import {
   toggleVideoPostLikeInFirestore,
   updateDirectoryEntryInFirestore,
   updateQuizQuestionInFirestore,
+  type SnapshotMeta,
 } from './services/firestoreService';
+import { isNetworkOrOfflineError } from './firebase';
 import {
   DEFAULT_AI_HOME_CONFIG,
   type AiHomeConfig,
 } from './types/ai';
+import {
+  DEFAULT_HOME_NOTICE_CONFIG,
+  getDhakaDateTimeKey,
+  isHomeNoticeActive,
+  type HomeNoticeConfig,
+} from './types/homeNotice';
 import {
   createEmptyUserProfile,
   phoneToUserId,
@@ -423,12 +431,24 @@ function SchoolApp() {
   const [todayDateKey, setTodayDateKey] = useState<string>(() =>
     getDhakaDateKey()
   );
-  const [bookNoticeDismissed, setBookNoticeDismissed] = useState<boolean>(false);
-  const isBookNoticeActive = isBookDistributionNoticeActive(todayDateKey);
+  const [nowDhakaDateTimeKey, setNowDhakaDateTimeKey] = useState<string>(() =>
+    getDhakaDateTimeKey()
+  );
+  const [homeNoticeConfig, setHomeNoticeConfig] = useState<HomeNoticeConfig>(
+    DEFAULT_HOME_NOTICE_CONFIG
+  );
+  const [homeNoticeLoaded, setHomeNoticeLoaded] = useState<boolean>(false);
+  const [dismissedNoticeKey, setDismissedNoticeKey] = useState<string | null>(
+    null
+  );
+  const currentNoticeKey = `${homeNoticeConfig.title}|${homeNoticeConfig.startAt}|${homeNoticeConfig.endAt}|${homeNoticeConfig.body}`;
+  const isBookNoticeActive =
+    homeNoticeLoaded &&
+    isHomeNoticeActive(homeNoticeConfig, nowDhakaDateTimeKey);
   const showBookNoticeModal =
     isBookNoticeActive &&
     activePage === 'student' &&
-    !bookNoticeDismissed &&
+    dismissedNoticeKey !== currentNoticeKey &&
     !authModalOpen;
   const [quizLeaderboard, setQuizLeaderboard] = useState<
     QuizLeaderboardEntry[]
@@ -440,8 +460,100 @@ function SchoolApp() {
   );
   const [userProfiles, setUserProfiles] = useState<UserProfile[]>([]);
   const [runtimeError, setRuntimeError] = useState<Error | null>(null);
+  const [offlineSlices, setOfflineSlices] = useState<Record<string, boolean>>({});
+  const [sliceErrors, setSliceErrors] = useState<Record<string, string>>({});
+  const [feedRetryKey, setFeedRetryKey] = useState(0);
 
   const menuContainerRef = useRef<HTMLDivElement>(null);
+  const hasGalleryRef = useRef(false);
+  const hasContactsRef = useRef(false);
+  const hasDirectoryRef = useRef(false);
+  const hasMarksheetsRef = useRef(false);
+  const hasQuizRef = useRef(false);
+  const hasQuizLeaderboardRef = useRef(false);
+  const hasPhotoPostsRef = useRef(false);
+  const hasVideoPostsRef = useRef(false);
+  const hasUserProfilesRef = useRef(false);
+  const hasAiConfigRef = useRef(false);
+  const hasHomeNoticeRef = useRef(false);
+
+  useEffect(() => {
+    hasGalleryRef.current = galleryImages.length > 0;
+  }, [galleryImages.length]);
+  useEffect(() => {
+    hasContactsRef.current = contacts.length > 0;
+  }, [contacts.length]);
+  useEffect(() => {
+    hasDirectoryRef.current = directoryEntries.length > 0;
+  }, [directoryEntries.length]);
+  useEffect(() => {
+    hasMarksheetsRef.current = Object.keys(marksheets).length > 0;
+  }, [marksheets]);
+  useEffect(() => {
+    hasQuizRef.current = quizQuestions.length > 0;
+  }, [quizQuestions.length]);
+  useEffect(() => {
+    hasQuizLeaderboardRef.current = quizLeaderboard.length > 0;
+  }, [quizLeaderboard.length]);
+  useEffect(() => {
+    hasPhotoPostsRef.current = photoPosts.length > 0;
+  }, [photoPosts.length]);
+  useEffect(() => {
+    hasVideoPostsRef.current = videoPosts.length > 0;
+  }, [videoPosts.length]);
+  useEffect(() => {
+    hasUserProfilesRef.current = userProfiles.length > 0;
+  }, [userProfiles.length]);
+
+  const handleSliceMeta = useCallback((slice: string, meta: SnapshotMeta) => {
+    setOfflineSlices((prev) =>
+      prev[slice] === meta.fromCache ? prev : { ...prev, [slice]: meta.fromCache }
+    );
+    if (!meta.fromCache) {
+      setSliceErrors((prev) => {
+        if (!prev[slice]) return prev;
+        const next = { ...prev };
+        delete next[slice];
+        return next;
+      });
+    }
+  }, []);
+
+  const handleSliceError = useCallback(
+    (slice: string, hasData: boolean, err: unknown) => {
+      const normalized = err instanceof Error ? err : new Error(String(err));
+      if (isNetworkOrOfflineError(normalized)) {
+        if (hasData) {
+          setOfflineSlices((prev) =>
+            prev[slice] ? prev : { ...prev, [slice]: true }
+          );
+          setSliceErrors((prev) => {
+            if (!prev[slice]) return prev;
+            const next = { ...prev };
+            delete next[slice];
+            return next;
+          });
+          return;
+        }
+        setSliceErrors((prev) => ({
+          ...prev,
+          [slice]:
+            'ইন্টারনেট সংযোগ নেই। সংরক্ষিত তথ্য পাওয়া যায়নি — সংযোগ ফিরে এলে আবার চেষ্টা করুন।',
+        }));
+        return;
+      }
+      setRuntimeError(normalized);
+    },
+    []
+  );
+
+  const handleChildError = useCallback((err: Error) => {
+    if (isNetworkOrOfflineError(err)) {
+      console.warn('Ignored transient offline error from view:', err.message);
+      return;
+    }
+    setRuntimeError(err);
+  }, []);
 
   if (runtimeError) {
     throw runtimeError;
@@ -449,8 +561,12 @@ function SchoolApp() {
 
   useEffect(() => {
     const syncDateKey = () => {
-      const next = getDhakaDateKey();
-      setTodayDateKey((prev) => (prev === next ? prev : next));
+      const nextDate = getDhakaDateKey();
+      setTodayDateKey((prev) => (prev === nextDate ? prev : nextDate));
+      const nextDateTime = getDhakaDateTimeKey();
+      setNowDhakaDateTimeKey((prev) =>
+        prev === nextDateTime ? prev : nextDateTime
+      );
     };
     const timer = window.setInterval(syncDateKey, 30000);
     window.addEventListener('focus', syncDateKey);
@@ -543,96 +659,175 @@ function SchoolApp() {
   useEffect(() => {
     if (!needsUserProfiles) return;
     const unsubUserProfiles = subscribeUserProfiles(
-      setUserProfiles,
-      setRuntimeError
+      (items) => {
+        hasUserProfilesRef.current = items.length > 0;
+        setUserProfiles(items);
+      },
+      (err) => handleSliceError('userProfiles', hasUserProfilesRef.current, err),
+      (meta) => handleSliceMeta('userProfiles', meta)
     );
     return () => unsubUserProfiles();
-  }, [needsUserProfiles]);
+  }, [needsUserProfiles, handleSliceError, handleSliceMeta]);
 
   useEffect(() => {
     if (!loadedSlices.gallery) return;
     let active = true;
-    fetchGalleryImages()
+    fetchGalleryImages((meta) => {
+      if (active) handleSliceMeta('gallery', meta);
+    })
       .then((items) => {
-        if (active) setGalleryImages(items);
+        if (active) {
+          hasGalleryRef.current = items.length > 0;
+          setGalleryImages(items);
+        }
       })
       .catch((err) => {
         if (active) {
-          setRuntimeError(err instanceof Error ? err : new Error(String(err)));
+          handleSliceError('gallery', hasGalleryRef.current, err);
         }
       });
     return () => {
       active = false;
     };
-  }, [loadedSlices.gallery]);
+  }, [loadedSlices.gallery, handleSliceError, handleSliceMeta]);
 
   useEffect(() => {
     if (!loadedSlices.contacts) return;
     let active = true;
-    fetchContacts()
+    fetchContacts((meta) => {
+      if (active) handleSliceMeta('contacts', meta);
+    })
       .then((items) => {
-        if (active) setContacts(items);
+        if (active) {
+          hasContactsRef.current = items.length > 0;
+          setContacts(items);
+        }
       })
       .catch((err) => {
         if (active) {
-          setRuntimeError(err instanceof Error ? err : new Error(String(err)));
+          handleSliceError('contacts', hasContactsRef.current, err);
         }
       });
     return () => {
       active = false;
     };
-  }, [loadedSlices.contacts]);
+  }, [loadedSlices.contacts, handleSliceError, handleSliceMeta]);
 
   useEffect(() => {
     if (!loadedSlices.directory) return;
-    return subscribeDirectoryEntries(setDirectoryEntries, setRuntimeError);
-  }, [loadedSlices.directory]);
+    return subscribeDirectoryEntries(
+      (items) => {
+        hasDirectoryRef.current = items.length > 0;
+        setDirectoryEntries(items);
+      },
+      (err) => handleSliceError('directory', hasDirectoryRef.current, err),
+      (meta) => handleSliceMeta('directory', meta)
+    );
+  }, [loadedSlices.directory, handleSliceError, handleSliceMeta]);
 
   useEffect(() => {
     if (!loadedSlices.marksheets) return;
-    return subscribeMarksheets(setMarksheets, setRuntimeError);
-  }, [loadedSlices.marksheets]);
+    return subscribeMarksheets(
+      (map) => {
+        hasMarksheetsRef.current = Object.keys(map).length > 0;
+        setMarksheets(map);
+      },
+      (err) => handleSliceError('marksheets', hasMarksheetsRef.current, err),
+      (meta) => handleSliceMeta('marksheets', meta)
+    );
+  }, [loadedSlices.marksheets, handleSliceError, handleSliceMeta]);
 
   useEffect(() => {
     if (!loadedSlices.quiz) return;
     let active = true;
-    fetchQuizQuestions()
+    fetchQuizQuestions((meta) => {
+      if (active) handleSliceMeta('quiz', meta);
+    })
       .then((items) => {
-        if (active) setQuizQuestions(items);
+        if (active) {
+          hasQuizRef.current = items.length > 0;
+          setQuizQuestions(items);
+        }
       })
       .catch((err) => {
         if (active) {
-          setRuntimeError(err instanceof Error ? err : new Error(String(err)));
+          handleSliceError('quiz', hasQuizRef.current, err);
         }
       });
     return () => {
       active = false;
     };
-  }, [loadedSlices.quiz]);
+  }, [loadedSlices.quiz, handleSliceError, handleSliceMeta]);
 
   useEffect(() => {
     if (!loadedSlices.quiz) return;
     return subscribeTodayQuizLeaderboard(
       todayDateKey,
-      setQuizLeaderboard,
-      setRuntimeError
+      (items) => {
+        hasQuizLeaderboardRef.current = items.length > 0;
+        setQuizLeaderboard(items);
+      },
+      (err) =>
+        handleSliceError('quizLeaderboard', hasQuizLeaderboardRef.current, err),
+      (meta) => handleSliceMeta('quizLeaderboard', meta)
     );
-  }, [loadedSlices.quiz, todayDateKey]);
+  }, [loadedSlices.quiz, todayDateKey, handleSliceError, handleSliceMeta]);
 
   useEffect(() => {
     if (!loadedSlices.photoPosts) return;
-    return subscribePhotoPosts(setPhotoPosts, setRuntimeError);
-  }, [loadedSlices.photoPosts]);
+    return subscribePhotoPosts(
+      (items) => {
+        hasPhotoPostsRef.current = items.length > 0;
+        setPhotoPosts(items);
+      },
+      (err) => handleSliceError('photoPosts', hasPhotoPostsRef.current, err),
+      (meta) => handleSliceMeta('photoPosts', meta)
+    );
+  }, [loadedSlices.photoPosts, feedRetryKey, handleSliceError, handleSliceMeta]);
 
   useEffect(() => {
     if (!loadedSlices.videoPosts) return;
-    return subscribeVideoPosts(setVideoPosts, setRuntimeError);
-  }, [loadedSlices.videoPosts]);
+    return subscribeVideoPosts(
+      (items) => {
+        hasVideoPostsRef.current = items.length > 0;
+        setVideoPosts(items);
+      },
+      (err) => handleSliceError('videoPosts', hasVideoPostsRef.current, err),
+      (meta) => handleSliceMeta('videoPosts', meta)
+    );
+  }, [loadedSlices.videoPosts, feedRetryKey, handleSliceError, handleSliceMeta]);
 
   useEffect(() => {
     if (!loadedSlices.aiConfig) return;
-    return subscribeAiHomeConfig(setAiHomeConfig, setRuntimeError);
-  }, [loadedSlices.aiConfig]);
+    return subscribeAiHomeConfig(
+      (cfg) => {
+        hasAiConfigRef.current = true;
+        setAiHomeConfig(cfg);
+      },
+      (err) => handleSliceError('aiConfig', hasAiConfigRef.current, err),
+      (meta) => handleSliceMeta('aiConfig', meta)
+    );
+  }, [loadedSlices.aiConfig, handleSliceError, handleSliceMeta]);
+
+  useEffect(() => {
+    return subscribeHomeNoticeConfig(
+      (cfg) => {
+        hasHomeNoticeRef.current = true;
+        setHomeNoticeConfig(cfg);
+        setHomeNoticeLoaded(true);
+      },
+      (err) => {
+        if (isNetworkOrOfflineError(err)) {
+          setHomeNoticeLoaded(true);
+          handleSliceError('homeNotice', true, err);
+          return;
+        }
+        setHomeNoticeLoaded(true);
+        handleSliceError('homeNotice', hasHomeNoticeRef.current, err);
+      },
+      (meta) => handleSliceMeta('homeNotice', meta)
+    );
+  }, [handleSliceError, handleSliceMeta]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -1075,7 +1270,7 @@ function SchoolApp() {
       : undefined) ?? createEmptyUserProfile(activeUserId, activeUserMobile);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900 pb-[var(--app-keyboard-inset,0px)]">
+    <div className="min-h-app-screen flex flex-col bg-[#F8FAFC] text-slate-900 pb-[var(--app-keyboard-inset,0px)]">
       <div className="sticky top-0 z-40 w-full px-3 pt-3 sm:px-6 sm:pt-4 pointer-events-none">
         <header className="pointer-events-auto max-w-5xl mx-auto bg-white border border-slate-200/90 rounded-2xl shadow-[0_10px_28px_-6px_rgba(15,23,42,0.14),0_4px_10px_-2px_rgba(15,23,42,0.06)]">
           <div className="px-3 sm:px-5 h-16 sm:h-[72px] grid grid-cols-[44px_1fr_44px] items-center gap-2 sm:gap-4">
@@ -1149,10 +1344,8 @@ function SchoolApp() {
                   <div className="my-1 border-t border-slate-100" />
                   {authSession ? (
                     <>
-                      <div className="px-4 py-1.5 text-[11px] text-slate-500 tabular-nums truncate">
-                        {authSession.user.phoneE164.startsWith('+880')
-                          ? authSession.user.phoneE164.slice(3)
-                          : authSession.user.phoneE164}
+                      <div className="px-4 py-1.5 text-[11px] font-medium text-slate-600 truncate">
+                        {activeUserProfile.name.trim() || 'লগইনকৃত অ্যাকাউন্ট'}
                       </div>
                       <button
                         type="button"
@@ -1203,7 +1396,12 @@ function SchoolApp() {
             onOpenSettings={() => navigateTo('student-settings')}
             onOpenAi={openAiChat}
             onOpenBookNotice={
-              isBookNoticeActive ? () => setBookNoticeDismissed(false) : undefined
+              isBookNoticeActive
+                ? () => setDismissedNoticeKey(null)
+                : undefined
+            }
+            noticeBannerText={
+              homeNoticeConfig.bannerText || homeNoticeConfig.title
             }
           />
         )}
@@ -1237,12 +1435,23 @@ function SchoolApp() {
             onToggleVideoLike={toggleVideoPostLikeInFirestore}
             onShareVideo={incrementVideoPostShareInFirestore}
             onDeleteVideo={deleteVideoPostFromFirestore}
-            onError={setRuntimeError}
+            onError={handleChildError}
             activeTab={feedTab}
             onChangeTab={setFeedTab}
             photoUploadTrigger={photoUploadTrigger}
             onFeedScroll={handleFeedScroll}
             onOverlayChange={handleOverlayChange}
+            isOfflineData={
+              feedTab === 'videos'
+                ? Boolean(offlineSlices.videoPosts)
+                : Boolean(offlineSlices.photoPosts)
+            }
+            dataError={
+              feedTab === 'videos'
+                ? sliceErrors.videoPosts ?? null
+                : sliceErrors.photoPosts ?? null
+            }
+            onRetryLoad={() => setFeedRetryKey((prev) => prev + 1)}
           />
         )}
         {activePage === 'student-settings' && (
@@ -1260,7 +1469,7 @@ function SchoolApp() {
                 <div
                   role="status"
                   aria-live="polite"
-                  className="flex-1 min-h-[260px] flex flex-col items-center justify-center gap-3 text-slate-600 px-4 py-12"
+                  className="flex-1 min-h-[260px] bg-[#F8FAFC] flex flex-col items-center justify-center gap-3 text-slate-600 px-4 py-12"
                 >
                   <Loader2
                     className="w-6 h-6 animate-spin text-slate-800"
@@ -1306,6 +1515,8 @@ function SchoolApp() {
                 onResetSingleUserPlay={handleResetSingleUserPlay}
                 aiHomeConfig={aiHomeConfig}
                 onSaveAiHomeConfig={saveAiHomeConfigToFirestore}
+                homeNoticeConfig={homeNoticeConfig}
+                onSaveHomeNoticeConfig={saveHomeNoticeConfigToFirestore}
                 onOpenStudentPanel={() => navigateTo('student')}
                 onOpenContact={() => openContactFrom('admin')}
                 onOpenVoiceTool={() => setVoiceToolOpen(true)}
@@ -1320,11 +1531,12 @@ function SchoolApp() {
               contact={activeChatContact}
               isAdmin={contactReturnTo === 'admin'}
               activeUser={activeUserProfile}
-              onError={setRuntimeError}
+              onError={handleChildError}
             />
           ) : (
             <ContactPage
               contacts={contacts}
+              showMobileNumbers={contactReturnTo === 'admin'}
               onOpenChat={(contact) =>
                 requireAuth('মেসেজ পাঠাতে', () => setActiveChatContact(contact))
               }
@@ -1398,7 +1610,8 @@ function SchoolApp() {
       {isBookNoticeActive && (
         <BookDistributionNoticeModal
           isOpen={showBookNoticeModal}
-          onClose={() => setBookNoticeDismissed(true)}
+          notice={homeNoticeConfig}
+          onClose={() => setDismissedNoticeKey(currentNoticeKey)}
         />
       )}
     </div>

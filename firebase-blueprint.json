@@ -908,6 +908,66 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "HomeNoticeConfig": {
+      "title": "HomeNoticeConfig",
+      "description": "Admin-managed scheduled notice popup and home banner shown on the Student Panel.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Master switch to enable or pause the home page notice."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "bannerText": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3000
+        },
+        "startAt": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$",
+          "description": "Optional Asia/Dhaka start datetime in YYYY-MM-DDTHH:mm format."
+        },
+        "endAt": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$",
+          "description": "Optional Asia/Dhaka end datetime in YYYY-MM-DDTHH:mm format."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "enabled",
+        "title",
+        "subtitle",
+        "bannerText",
+        "body",
+        "startAt",
+        "endAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -965,7 +1025,7 @@
     },
     "/appConfig/{configId}": {
       "schema": { "$ref": "#/entities/AiHomeConfig" },
-      "description": "App-level configuration documents such as AI home screen prompts (ai_home)."
+      "description": "App-level configuration documents including AI home screen prompts (ai_home) and scheduled home notice (home_notice)."
     }
   }
 }

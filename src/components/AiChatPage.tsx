@@ -601,7 +601,7 @@ export default function AiChatPage({
     if (!vv) return;
     const handleViewportResize = () => {
       if (document.activeElement === textareaRef.current) {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
       }
     };
     vv.addEventListener('resize', handleViewportResize);
@@ -1069,9 +1069,9 @@ export default function AiChatPage({
                   : 'যেকোনো প্রশ্ন লিখুন বা ছবি পাঠান...'
               }
               maxLength={4000}
-              disabled={isStreaming}
+              readOnly={isStreaming}
               aria-label="AI-কে প্রশ্ন লিখুন"
-              className="flex-1 min-h-[44px] max-h-32 py-2.5 px-3 rounded-xl bg-slate-100/80 text-sm text-slate-900 placeholder:text-slate-400 resize-none focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/20 disabled:opacity-60"
+              className="flex-1 min-h-[44px] max-h-32 py-2.5 px-3 rounded-xl bg-slate-100/80 text-sm text-slate-900 placeholder:text-slate-400 resize-none focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/20 read-only:opacity-70"
             />
 
             {isStreaming ? (

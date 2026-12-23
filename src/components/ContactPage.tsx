@@ -28,6 +28,7 @@ type SortMode = 'id' | 'name';
 
 interface ContactPageProps {
   contacts: ContactEntry[];
+  showMobileNumbers?: boolean;
   onOpenChat: (contact: ContactEntry) => void;
 }
 
@@ -137,20 +138,23 @@ function ContactAvatar({
 
 interface ContactRowProps {
   entry: ContactEntry;
+  showMobileNumbers: boolean;
   onSelectDetails: (entry: ContactEntry) => void;
   onOpenChat: (entry: ContactEntry) => void;
 }
 
 function ContactRow({
   entry,
+  showMobileNumbers,
   onSelectDetails,
   onOpenChat,
 }: ContactRowProps) {
   const isAdmin = entry.id === ADMIN_CONTACT_CARD.id;
-  const telHref = entry.mobile ? getTelHref(entry.mobile) : null;
+  const telHref =
+    showMobileNumbers && entry.mobile ? getTelHref(entry.mobile) : null;
 
   const metaParts: string[] = [];
-  if (entry.mobile) metaParts.push(entry.mobile);
+  if (showMobileNumbers && entry.mobile) metaParts.push(entry.mobile);
   if (entry.roll) metaParts.push(`রোল ${entry.roll}`);
   if (entry.memberId && !isAdmin) metaParts.push(`আইডি ${entry.memberId}`);
   const subtitleText = metaParts.join(' · ') || entry.className;
@@ -217,6 +221,7 @@ function ContactRow({
 
 export default function ContactPage({
   contacts,
+  showMobileNumbers = false,
   onOpenChat,
 }: ContactPageProps) {
   const [activeTab, setActiveTab] = useState<ContactTab>('all');
@@ -280,15 +285,16 @@ export default function ContactPage({
 
   const matchesSearch = (entry: ContactEntry): boolean => {
     if (!normalizedQuery) return true;
+    const mobilePart = showMobileNumbers ? entry.mobile : '';
     const haystack = toEnglishDigits(
-      `${entry.name} ${entry.memberId} ${entry.roll} ${entry.className} ${entry.mobile} ${entry.gmail}`
+      `${entry.name} ${entry.memberId} ${entry.roll} ${entry.className} ${mobilePart} ${entry.gmail}`
     ).toLowerCase();
     return haystack.includes(normalizedQuery);
   };
 
   const filteredTeachers = useMemo(
     () => teachers.filter(matchesSearch),
-    [teachers, normalizedQuery]
+    [teachers, normalizedQuery, showMobileNumbers]
   );
 
   const filteredStudents = useMemo(() => {
@@ -297,7 +303,7 @@ export default function ContactPage({
         ? students.filter((s) => s.className === selectedClass)
         : students;
     return scoped.filter(matchesSearch);
-  }, [activeTab, students, selectedClass, normalizedQuery]);
+  }, [activeTab, students, selectedClass, normalizedQuery, showMobileNumbers]);
 
   const visibleEntries = useMemo(() => {
     if (activeTab === 'teacher') return filteredTeachers;
@@ -389,7 +395,11 @@ export default function ContactPage({
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="নাম, মোবাইল নম্বর, আইডি বা রোল দিয়ে খুঁজুন..."
+              placeholder={
+                showMobileNumbers
+                  ? 'নাম, মোবাইল নম্বর, আইডি বা রোল দিয়ে খুঁজুন...'
+                  : 'নাম, আইডি বা রোল দিয়ে খুঁজুন...'
+              }
               aria-label="যোগাযোগ খুঁজুন"
               className="w-full h-11 rounded-xl bg-white border border-slate-200/90 shadow-xs pl-10 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-900/10 transition-all"
             />
@@ -497,6 +507,7 @@ export default function ContactPage({
                   <ContactRow
                     key={entry.id}
                     entry={entry}
+                    showMobileNumbers={showMobileNumbers}
                     onSelectDetails={setSelectedContact}
                     onOpenChat={onOpenChat}
                   />
@@ -513,6 +524,7 @@ export default function ContactPage({
                   <ContactRow
                     key={entry.id}
                     entry={entry}
+                    showMobileNumbers={showMobileNumbers}
                     onSelectDetails={setSelectedContact}
                     onOpenChat={onOpenChat}
                   />
@@ -526,6 +538,7 @@ export default function ContactPage({
               <ContactRow
                 key={entry.id}
                 entry={entry}
+                showMobileNumbers={showMobileNumbers}
                 onSelectDetails={setSelectedContact}
                 onOpenChat={onOpenChat}
               />
@@ -587,17 +600,19 @@ export default function ContactPage({
 
               {/* Quick Actions */}
               <div className="w-full grid grid-flow-col auto-cols-fr gap-2 mt-5">
-                {selectedContact.mobile && getTelHref(selectedContact.mobile) && (
-                  <a
-                    href={getTelHref(selectedContact.mobile)!}
-                    className="flex flex-col items-center justify-center gap-1.5 min-h-[60px] rounded-xl border border-slate-200 bg-emerald-50/70 hover:bg-emerald-100/70 text-emerald-700 transition-colors"
-                  >
-                    <Phone className="w-[18px] h-[18px]" aria-hidden="true" />
-                    <span className="text-xs font-semibold text-slate-900">
-                      কল
-                    </span>
-                  </a>
-                )}
+                {showMobileNumbers &&
+                  selectedContact.mobile &&
+                  getTelHref(selectedContact.mobile) && (
+                    <a
+                      href={getTelHref(selectedContact.mobile)!}
+                      className="flex flex-col items-center justify-center gap-1.5 min-h-[60px] rounded-xl border border-slate-200 bg-emerald-50/70 hover:bg-emerald-100/70 text-emerald-700 transition-colors"
+                    >
+                      <Phone className="w-[18px] h-[18px]" aria-hidden="true" />
+                      <span className="text-xs font-semibold text-slate-900">
+                        কল
+                      </span>
+                    </a>
+                  )}
 
                 <button
                   type="button"
@@ -614,7 +629,8 @@ export default function ContactPage({
                   </span>
                 </button>
 
-                {selectedContact.mobile &&
+                {showMobileNumbers &&
+                  selectedContact.mobile &&
                   getWhatsAppHref(selectedContact.mobile) && (
                     <a
                       href={getWhatsAppHref(selectedContact.mobile)!}
@@ -629,26 +645,28 @@ export default function ContactPage({
                     </a>
                   )}
 
-                {selectedContact.mobile && getSmsHref(selectedContact.mobile) && (
-                  <a
-                    href={getSmsHref(selectedContact.mobile)!}
-                    className="flex flex-col items-center justify-center gap-1.5 min-h-[60px] rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 transition-colors"
-                  >
-                    <MessageSquare className="w-[18px] h-[18px]" aria-hidden="true" />
-                    <span className="text-xs font-semibold text-slate-900">
-                      SMS
-                    </span>
-                  </a>
-                )}
+                {showMobileNumbers &&
+                  selectedContact.mobile &&
+                  getSmsHref(selectedContact.mobile) && (
+                    <a
+                      href={getSmsHref(selectedContact.mobile)!}
+                      className="flex flex-col items-center justify-center gap-1.5 min-h-[60px] rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 transition-colors"
+                    >
+                      <MessageSquare className="w-[18px] h-[18px]" aria-hidden="true" />
+                      <span className="text-xs font-semibold text-slate-900">
+                        SMS
+                      </span>
+                    </a>
+                  )}
               </div>
             </div>
 
             {/* Structured Contact Details */}
-            {(selectedContact.mobile ||
+            {((showMobileNumbers && selectedContact.mobile) ||
               (selectedContact.gmail && isSafeEmail(selectedContact.gmail))) && (
               <div className="p-4 sm:p-5 bg-slate-50/70 space-y-2.5 overflow-y-auto">
                 <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
-                  {selectedContact.mobile && (
+                  {showMobileNumbers && selectedContact.mobile && (
                     <div className="px-4 py-3 flex items-center justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-xs text-slate-500">

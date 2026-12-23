@@ -67,12 +67,12 @@ export interface FirestoreErrorInfo {
   };
 }
 
-export function handleFirestoreError(
+function buildFirestoreErrorInfo(
   error: unknown,
   operationType: OperationType,
   path: string | null
-): never {
-  const errInfo: FirestoreErrorInfo = {
+): FirestoreErrorInfo {
+  return {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
       userId: null,
@@ -85,6 +85,100 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
 }
+
+export function toFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): Error {
+  const errInfo = buildFirestoreErrorInfo(error, operationType, path);
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  return new Error(JSON.stringify(errInfo));
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  throw toFirestoreError(error, operationType, path);
+}
+
+/**
+ * Detects transient network, timeout, or offline Firestore errors.
+ * Explicitly returns false for permission, auth, and quota errors.
+ */
+export function isNetworkOrOfflineError(error: unknown): boolean {
+  if (!error) return false;
+
+  let code = '';
+  let message = '';
+
+  if (typeof error === 'object') {
+    const record = error as { code?: unknown; message?: unknown };
+    if (typeof record.code === 'string') {
+      code = record.code.toLowerCase();
+    }
+    if (typeof record.message === 'string') {
+      message = record.message;
+    }
+  } else if (typeof error === 'string') {
+    message = error;
+  }
+
+  // Unwrap JSON produced by handleFirestoreError / toFirestoreError
+  if (message.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(message) as { error?: unknown };
+      if (typeof parsed.error === 'string') {
+        message = parsed.error;
+      }
+    } catch {
+      // Keep original message if not valid JSON
+    }
+  }
+
+  const lower = message.toLowerCase();
+
+  if (
+    code === 'permission-denied' ||
+    code === 'unauthenticated' ||
+    code === 'resource-exhausted' ||
+    lower.includes('missing or insufficient permissions') ||
+    lower.includes('permission-denied') ||
+    lower.includes('permission denied') ||
+    lower.includes('quota exceeded')
+  ) {
+    return false;
+  }
+
+  if (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'cancelled' ||
+    code === 'aborted'
+  ) {
+    return true;
+  }
+
+  return (
+    lower.includes('the client is offline') ||
+    lower.includes('client is offline') ||
+    lower.includes('offline') ||
+    lower.includes('unavailable') ||
+    lower.includes('deadline-exceeded') ||
+    lower.includes('failed to fetch') ||
+    lower.includes('fetch failed') ||
+    lower.includes('networkerror') ||
+    lower.includes('network error') ||
+    lower.includes('network request failed') ||
+    lower.includes('could not reach cloud firestore backend') ||
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('err_internet_disconnected') ||
+    lower.includes('err_name_not_resolved') ||
+    lower.includes('transport')
+  );
+}
+

@@ -20,6 +20,7 @@ interface StudentPanelProps {
   onOpenSettings: () => void;
   onOpenAi: () => void;
   onOpenBookNotice?: () => void;
+  noticeBannerText?: string;
 }
 
 export default function StudentPanel({
@@ -30,6 +31,7 @@ export default function StudentPanel({
   onOpenSettings,
   onOpenAi,
   onOpenBookNotice,
+  noticeBannerText,
 }: StudentPanelProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
@@ -139,7 +141,7 @@ export default function StudentPanel({
             </span>
             <div className="min-w-0">
               <span className="block text-sm font-bold text-slate-900 truncate">
-                নতুন বই বিতরণ ২০২৭ · ২৪ ডিসেম্বর ২০২৬
+                {noticeBannerText?.trim() || 'নতুন বার্তা দেখুন'}
               </span>
               <span className="block text-xs text-slate-500 truncate mt-0.5">
                 গুরুত্বপূর্ণ বার্তা দেখতে ট্যাপ করুন

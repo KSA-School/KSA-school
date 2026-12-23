@@ -259,21 +259,6 @@ export default function UserSettingsView({
           </label>
 
           <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-800">
-            মোবাইল নম্বর
-            <input
-              type="tel"
-              maxLength={30}
-              value={mobile}
-              onChange={(e) => {
-                setMobile(e.target.value);
-                if (feedback) setFeedback(null);
-              }}
-              placeholder="০১XXXXXXXXX"
-              className="h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50/60 text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
-            />
-          </label>
-
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-800">
             পিতার নাম
             <input
               type="text"
