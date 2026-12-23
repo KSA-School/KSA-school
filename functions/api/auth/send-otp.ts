@@ -65,7 +65,8 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
   }
 
   const otp = generateSixDigitOtp();
-  const smsText = `Kurighor Shishu Academy: Apnar OTP code ${otp}. Meyad 5 minute.`;
+  // WebOTP spec requires the origin-bound line "@domain #OTP" on the final line (58 chars, 1 GSM-7 segment)
+  const smsText = `KSA OTP: ${otp}\n@kurighar-shishu-academy.pages.dev #${otp}`;
 
   try {
     await sendTextBeeSms(context.env, phoneE164, smsText);

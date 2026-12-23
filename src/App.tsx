@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, GraduationCap, Loader2, Menu, X } from 'lucide-react';
-import AdminPanel, { type AdminSubPage } from './components/AdminPanel';
+import type { AdminSubPage } from './components/AdminPanel';
 import AiChatPage from './components/AiChatPage';
 import BookDistributionNoticeModal, {
   isBookDistributionNoticeActive,
@@ -27,8 +27,13 @@ import {
 } from './services/authService';
 import QuizPlayView from './components/QuizPlayView';
 import StudentPanel from './components/StudentPanel';
-import TempVoiceNumberTool from './components/TempVoiceNumberTool';
 import UserSettingsView from './components/UserSettingsView';
+
+// Admin-only components are lazy-loaded so regular users never download them in the main bundle
+const AdminPanel = lazy(() => import('./components/AdminPanel'));
+const TempVoiceNumberTool = lazy(
+  () => import('./components/TempVoiceNumberTool')
+);
 import {
   addDirectoryEntryToFirestore,
   addGalleryImagesToFirestore,
@@ -136,71 +141,11 @@ async function exitAppFullscreen(): Promise<void> {
   }
 }
 
-const KSA_BOOT_SPLASH_MS = 2600;
-
-function KsaBootSplash() {
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      aria-label="কুড়িঘর শিশু একাডেমী লোড হচ্ছে"
-      className="min-h-screen w-full bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 text-white flex flex-col items-center justify-center px-6 py-10 select-none"
-    >
-      <div className="flex flex-col items-center text-center gap-5 max-w-xs">
-        <div className="relative">
-          <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-[28px] bg-white p-2.5 shadow-[0_24px_60px_-10px_rgba(16,185,129,0.45)] ring-1 ring-white/25 flex items-center justify-center">
-            <img
-              src="/pwa-192x192.png"
-              alt="KSA - কুড়িঘর শিশু একাডেমী"
-              draggable={false}
-              className="w-full h-full object-contain rounded-2xl"
-            />
-          </div>
-          <span className="-bottom-2.5 left-1/2 -translate-x-1/2 absolute px-2.5 py-0.5 rounded-md bg-emerald-500 text-slate-950 text-[11px] font-extrabold tracking-widest uppercase shadow-md">
-            KSA
-          </span>
-        </div>
-
-        <div className="space-y-1.5 pt-1">
-          <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-white">
-            কুড়িঘর শিশু একাডেমী
-          </h1>
-          <p className="text-xs sm:text-sm text-emerald-200/80 tracking-wide">
-            কুড়িঘর, নবীনগর, ব্রাহ্মণবাড়িয়া
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 text-xs text-slate-300/90 pt-2">
-          <Loader2
-            className="w-4 h-4 animate-spin text-emerald-400"
-            aria-hidden="true"
-          />
-          <span>অ্যাপ চালু হচ্ছে...</span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export default function App() {
   const pwa = usePWAInstall();
-  const [showBootSplash, setShowBootSplash] = useState<boolean>(true);
   const [gateBypassed, setGateBypassed] = useState<boolean>(() =>
     readPwaGateBypass()
   );
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setShowBootSplash(false);
-    }, KSA_BOOT_SPLASH_MS);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, []);
-
-  if (showBootSplash) {
-    return <KsaBootSplash />;
-  }
 
   if (!pwa.isStandalone && !gateBypassed) {
     return (
@@ -1310,44 +1255,62 @@ function SchoolApp() {
         )}
         {activePage === 'admin' && (
           <div className="flex-1 w-full pb-24">
-            <AdminPanel
-              subPage={adminSubPage}
-              onChangeSubPage={setAdminSubPage}
-              images={galleryImages}
-              onAddImages={handleAddImages}
-              onRemoveImage={handleRemoveImage}
-              activeUser={activeUserProfile}
-              photoPosts={photoPosts}
-              videoPosts={videoPosts}
-              onCreatePost={createPhotoPostInFirestore}
-              onDeletePost={deletePhotoPostFromFirestore}
-              onCreateVideo={createVideoPostInFirestore}
-              onDeleteVideo={deleteVideoPostFromFirestore}
-              directoryEntries={directoryEntries}
-              onAddDirectoryEntry={handleAddDirectoryEntry}
-              onUpdateDirectoryEntry={handleUpdateDirectoryEntry}
-              onApproveDirectoryEntries={handleApproveDirectoryEntries}
-              onCancelDirectoryEntries={handleCancelDirectoryEntries}
-              marksheets={marksheets}
-              marksheetClass={marksheetClass}
-              onSelectMarksheetClass={setMarksheetClass}
-              marksheetStudentId={marksheetStudentId}
-              onSelectMarksheetStudentId={setMarksheetStudentId}
-              onSaveMarksheet={handleSaveMarksheet}
-              quizQuestions={quizQuestions}
-              todayLeaderboardEntries={quizLeaderboard}
-              todayDateKey={todayDateKey}
-              onAddQuizQuestion={handleAddQuizQuestion}
-              onUpdateQuizQuestion={handleUpdateQuizQuestion}
-              onDeleteQuizQuestion={handleDeleteQuizQuestion}
-              onResetAllTodayPlays={handleResetAllTodayPlays}
-              onResetSingleUserPlay={handleResetSingleUserPlay}
-              aiHomeConfig={aiHomeConfig}
-              onSaveAiHomeConfig={saveAiHomeConfigToFirestore}
-              onOpenStudentPanel={() => navigateTo('student')}
-              onOpenContact={() => openContactFrom('admin')}
-              onOpenVoiceTool={() => setVoiceToolOpen(true)}
-            />
+            <Suspense
+              fallback={
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex-1 min-h-[260px] flex flex-col items-center justify-center gap-3 text-slate-600 px-4 py-12"
+                >
+                  <Loader2
+                    className="w-6 h-6 animate-spin text-slate-800"
+                    aria-hidden="true"
+                  />
+                  <span className="text-sm font-medium">
+                    এডমিন প্যানেল লোড হচ্ছে...
+                  </span>
+                </div>
+              }
+            >
+              <AdminPanel
+                subPage={adminSubPage}
+                onChangeSubPage={setAdminSubPage}
+                images={galleryImages}
+                onAddImages={handleAddImages}
+                onRemoveImage={handleRemoveImage}
+                activeUser={activeUserProfile}
+                photoPosts={photoPosts}
+                videoPosts={videoPosts}
+                onCreatePost={createPhotoPostInFirestore}
+                onDeletePost={deletePhotoPostFromFirestore}
+                onCreateVideo={createVideoPostInFirestore}
+                onDeleteVideo={deleteVideoPostFromFirestore}
+                directoryEntries={directoryEntries}
+                onAddDirectoryEntry={handleAddDirectoryEntry}
+                onUpdateDirectoryEntry={handleUpdateDirectoryEntry}
+                onApproveDirectoryEntries={handleApproveDirectoryEntries}
+                onCancelDirectoryEntries={handleCancelDirectoryEntries}
+                marksheets={marksheets}
+                marksheetClass={marksheetClass}
+                onSelectMarksheetClass={setMarksheetClass}
+                marksheetStudentId={marksheetStudentId}
+                onSelectMarksheetStudentId={setMarksheetStudentId}
+                onSaveMarksheet={handleSaveMarksheet}
+                quizQuestions={quizQuestions}
+                todayLeaderboardEntries={quizLeaderboard}
+                todayDateKey={todayDateKey}
+                onAddQuizQuestion={handleAddQuizQuestion}
+                onUpdateQuizQuestion={handleUpdateQuizQuestion}
+                onDeleteQuizQuestion={handleDeleteQuizQuestion}
+                onResetAllTodayPlays={handleResetAllTodayPlays}
+                onResetSingleUserPlay={handleResetSingleUserPlay}
+                aiHomeConfig={aiHomeConfig}
+                onSaveAiHomeConfig={saveAiHomeConfigToFirestore}
+                onOpenStudentPanel={() => navigateTo('student')}
+                onOpenContact={() => openContactFrom('admin')}
+                onOpenVoiceTool={() => setVoiceToolOpen(true)}
+              />
+            </Suspense>
           </div>
         )}
         {activePage === 'contact' &&
@@ -1401,10 +1364,27 @@ function SchoolApp() {
         onSelectProfile={handleOpenProfilePage}
       />
       <OfflineIndicator />
-      <TempVoiceNumberTool
-        isOpen={voiceToolOpen}
-        onClose={() => setVoiceToolOpen(false)}
-      />
+      {voiceToolOpen && (
+        <Suspense
+          fallback={
+            <div
+              role="status"
+              aria-live="polite"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 backdrop-blur-xs"
+            >
+              <div className="flex items-center gap-2.5 rounded-2xl bg-white px-5 py-3.5 text-sm font-medium text-slate-800 shadow-xl">
+                <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                <span>ভয়েস টুল লোড হচ্ছে...</span>
+              </div>
+            </div>
+          }
+        >
+          <TempVoiceNumberTool
+            isOpen={voiceToolOpen}
+            onClose={() => setVoiceToolOpen(false)}
+          />
+        </Suspense>
+      )}
       <PhoneAuthModal
         isOpen={authModalOpen}
         reasonLabel={authModalReason}

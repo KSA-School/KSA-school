@@ -1,8 +1,10 @@
+import { Suspense, lazy } from 'react';
 import {
   FileSpreadsheet,
   Gauge,
   GraduationCap,
   ImagePlus,
+  Loader2,
   Mic,
   Phone,
   Sparkles,
@@ -24,12 +26,29 @@ import type {
   QuizQuestionItem,
 } from '../types/quiz';
 import type { AiHomeConfig } from '../types/ai';
-import AiConfigAdminView from './AiConfigAdminView';
-import GalleryUploadView from './GalleryUploadView';
-import MarksheetManager from './MarksheetManager';
-import QuizAdminView from './QuizAdminView';
-import QuotaLimitsView from './QuotaLimitsView';
-import StudentDirectoryManager from './StudentDirectoryManager';
+// Lazy-load each admin sub-view so opening the dashboard stays lightweight
+const AiConfigAdminView = lazy(() => import('./AiConfigAdminView'));
+const GalleryUploadView = lazy(() => import('./GalleryUploadView'));
+const MarksheetManager = lazy(() => import('./MarksheetManager'));
+const QuizAdminView = lazy(() => import('./QuizAdminView'));
+const QuotaLimitsView = lazy(() => import('./QuotaLimitsView'));
+const StudentDirectoryManager = lazy(() => import('./StudentDirectoryManager'));
+
+function AdminSubPageFallback({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex-1 min-h-[260px] flex flex-col items-center justify-center gap-3 text-slate-600 px-4 py-12"
+    >
+      <Loader2
+        className="w-6 h-6 animate-spin text-slate-800"
+        aria-hidden="true"
+      />
+      <span className="text-sm font-medium">{label} লোড হচ্ছে...</span>
+    </div>
+  );
+}
 
 export type AdminSubPage =
   | 'dashboard'
@@ -143,72 +162,86 @@ export default function AdminPanel({
 }: AdminPanelProps) {
   if (subPage === 'upload') {
     return (
-      <GalleryUploadView
-        images={images}
-        onAddImages={onAddImages}
-        onRemoveImage={onRemoveImage}
-        activeUser={activeUser}
-        photoPosts={photoPosts}
-        videoPosts={videoPosts}
-        onCreatePost={onCreatePost}
-        onDeletePost={onDeletePost}
-        onCreateVideo={onCreateVideo}
-        onDeleteVideo={onDeleteVideo}
-      />
+      <Suspense fallback={<AdminSubPageFallback label="গ্যালারি ও পোস্ট" />}>
+        <GalleryUploadView
+          images={images}
+          onAddImages={onAddImages}
+          onRemoveImage={onRemoveImage}
+          activeUser={activeUser}
+          photoPosts={photoPosts}
+          videoPosts={videoPosts}
+          onCreatePost={onCreatePost}
+          onDeletePost={onDeletePost}
+          onCreateVideo={onCreateVideo}
+          onDeleteVideo={onDeleteVideo}
+        />
+      </Suspense>
     );
   }
 
   if (subPage === 'students') {
     return (
-      <StudentDirectoryManager
-        entries={directoryEntries}
-        onAddEntry={onAddDirectoryEntry}
-        onUpdateEntry={onUpdateDirectoryEntry}
-        onApproveEntries={onApproveDirectoryEntries}
-        onCancelEntries={onCancelDirectoryEntries}
-      />
+      <Suspense fallback={<AdminSubPageFallback label="শিক্ষার্থী তালিকা" />}>
+        <StudentDirectoryManager
+          entries={directoryEntries}
+          onAddEntry={onAddDirectoryEntry}
+          onUpdateEntry={onUpdateDirectoryEntry}
+          onApproveEntries={onApproveDirectoryEntries}
+          onCancelEntries={onCancelDirectoryEntries}
+        />
+      </Suspense>
     );
   }
 
   if (subPage === 'marksheet') {
     return (
-      <MarksheetManager
-        entries={directoryEntries}
-        marksheets={marksheets}
-        selectedClass={marksheetClass}
-        onSelectClass={onSelectMarksheetClass}
-        selectedStudentId={marksheetStudentId}
-        onSelectStudentId={onSelectMarksheetStudentId}
-        onSaveMarksheet={onSaveMarksheet}
-      />
+      <Suspense fallback={<AdminSubPageFallback label="মার্কশীট" />}>
+        <MarksheetManager
+          entries={directoryEntries}
+          marksheets={marksheets}
+          selectedClass={marksheetClass}
+          onSelectClass={onSelectMarksheetClass}
+          selectedStudentId={marksheetStudentId}
+          onSelectStudentId={onSelectMarksheetStudentId}
+          onSaveMarksheet={onSaveMarksheet}
+        />
+      </Suspense>
     );
   }
 
   if (subPage === 'quiz') {
     return (
-      <QuizAdminView
-        questions={quizQuestions}
-        todayLeaderboardEntries={todayLeaderboardEntries}
-        todayDateKey={todayDateKey}
-        onAddQuestion={onAddQuizQuestion}
-        onUpdateQuestion={onUpdateQuizQuestion}
-        onDeleteQuestion={onDeleteQuizQuestion}
-        onResetAllTodayPlays={onResetAllTodayPlays}
-        onResetSingleUserPlay={onResetSingleUserPlay}
-      />
+      <Suspense fallback={<AdminSubPageFallback label="কুইজ এডমিন" />}>
+        <QuizAdminView
+          questions={quizQuestions}
+          todayLeaderboardEntries={todayLeaderboardEntries}
+          todayDateKey={todayDateKey}
+          onAddQuestion={onAddQuizQuestion}
+          onUpdateQuestion={onUpdateQuizQuestion}
+          onDeleteQuestion={onDeleteQuizQuestion}
+          onResetAllTodayPlays={onResetAllTodayPlays}
+          onResetSingleUserPlay={onResetSingleUserPlay}
+        />
+      </Suspense>
     );
   }
 
   if (subPage === 'limits') {
-    return <QuotaLimitsView />;
+    return (
+      <Suspense fallback={<AdminSubPageFallback label="সীমা ও ব্যবহার" />}>
+        <QuotaLimitsView />
+      </Suspense>
+    );
   }
 
   if (subPage === 'ai-config') {
     return (
-      <AiConfigAdminView
-        config={aiHomeConfig}
-        onSaveConfig={onSaveAiHomeConfig}
-      />
+      <Suspense fallback={<AdminSubPageFallback label="AI সেটিংস" />}>
+        <AiConfigAdminView
+          config={aiHomeConfig}
+          onSaveConfig={onSaveAiHomeConfig}
+        />
+      </Suspense>
     );
   }
 

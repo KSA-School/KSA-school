@@ -5,12 +5,27 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
+const ADMIN_LAZY_CHUNKS = [
+  'AdminPanel',
+  'TempVoiceNumberTool',
+  'QuizAdminView',
+  'GalleryUploadView',
+  'StudentDirectoryManager',
+  'MarksheetManager',
+  'AiConfigAdminView',
+  'QuotaLimitsView',
+] as const;
+
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
       VitePWA({
+        // autoUpdate enables skipWaiting + clientsClaim automatically so updated
+        // service workers activate silently in the background without blocking users
+        // on a manual refresh prompt. Pairs with registerSW({ immediate: true }) in
+        // src/main.tsx and cleanupOutdatedCaches: true below.
         registerType: 'autoUpdate',
         manifest: {
           id: '/',
@@ -51,10 +66,61 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          // Remove outdated Workbox precaches automatically when a new build activates
+          cleanupOutdatedCaches: true,
+          // Precache ONLY the App Shell: JS/CSS bundles, HTML, manifest, webfonts,
+          // and root-level icons. Root-only "*.{ico,png,svg}" avoids pulling in
+          // nested gallery/user-uploaded media folders (e.g. public/assets/aistudio/).
+          globPatterns: [
+            '**/*.{js,css,html,webmanifest,woff,woff2}',
+            '*.{ico,png,svg}',
+          ],
+          globIgnores: [
+            '**/assets/aistudio/**',
+            '**/src/assets/**',
+            '**/node_modules/**',
+            '**/*.{jpg,jpeg,webp,gif,avif,mp4,webm,mp3,wav}',
+            ...ADMIN_LAZY_CHUNKS.map((name) => `**/assets/${name}-*.js`),
+          ],
           navigateFallbackDenylist: [/^\/__\//, /^\/api\//],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
+            {
+              // On-demand cache for lazy-loaded admin-only JS chunks:
+              // downloaded only when an admin actually opens the view.
+              urlPattern: new RegExp(
+                `/assets/(?:${ADMIN_LAZY_CHUNKS.join('|')})-[^/]+\\.js$`,
+                'i'
+              ),
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'ksa-admin-chunks-cache',
+                expiration: {
+                  maxEntries: 20,
+                  maxAgeSeconds: 30 * 24 * 60 * 60, // 30 days
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              // Runtime cache for remote Cloudinary / Firebase Storage media:
+              // serve cached copy immediately and revalidate in the background.
+              urlPattern:
+                /^https:\/\/(res\.cloudinary\.com|firebasestorage\.googleapis\.com|storage\.googleapis\.com|[^/]+\.firebasestorage\.app)\/.*/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'ksa-media-cache',
+                expiration: {
+                  maxEntries: 200,
+                  maxAgeSeconds: 7 * 24 * 60 * 60, // 7 days
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
