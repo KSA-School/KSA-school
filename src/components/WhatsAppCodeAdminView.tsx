@@ -65,9 +65,7 @@ export default function WhatsAppCodeAdminView({
       if (isNetworkOrOfflineError(err)) {
         setSaveError('ইন্টারনেট সংযোগ নেই। পরে আবার চেষ্টা করুন।');
       } else {
-        setSaveError(
-          err instanceof Error ? err.message : 'Key সংরক্ষণ করা যায়নি।'
-        );
+        setSaveError('Key সংরক্ষণ করা যায়নি। দয়া করে আবার চেষ্টা করুন।');
       }
     } finally {
       setIsSaving(false);
@@ -192,7 +190,7 @@ export default function WhatsAppCodeAdminView({
         {saveError && (
           <p
             role="alert"
-            className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2"
+            className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2 break-words"
           >
             {saveError}
           </p>

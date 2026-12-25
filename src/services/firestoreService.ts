@@ -2665,7 +2665,7 @@ export async function saveAiHomeConfigToFirestore(
   const clean = sanitizeAiHomeConfig(config);
   const ref = doc(db, 'appConfig', 'ai_home');
   try {
-    const snap = await getDoc(ref);
+    const snap = await getDocFromServer(ref);
     if (snap.exists()) {
       await updateDoc(ref, {
         welcomeTitle: clean.welcomeTitle,
@@ -2755,7 +2755,7 @@ export async function saveHomeNoticeConfigToFirestore(
   const clean = sanitizeHomeNoticeConfig(config);
   const ref = doc(db, 'appConfig', 'home_notice');
   try {
-    const snap = await getDoc(ref);
+    const snap = await getDocFromServer(ref);
     if (snap.exists()) {
       await updateDoc(ref, {
         enabled: clean.enabled,
@@ -2834,18 +2834,34 @@ export async function saveWhatsAppCodeConfigToFirestore(
   const clean = sanitizeWhatsAppCodeConfig(config);
   const ref = doc(db, 'appConfig', 'whatsapp_code');
   try {
-    const snap = await getDoc(ref);
+    const snap = await getDocFromServer(ref);
     if (snap.exists()) {
       await updateDoc(ref, {
         encryptionKey: clean.encryptionKey,
         updatedAt: serverTimestamp(),
       });
-    } else {
+      return;
+    }
+    try {
       await setDoc(ref, {
         encryptionKey: clean.encryptionKey,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+    } catch (createError) {
+      if (isNetworkOrOfflineError(createError)) {
+        throw createError;
+      }
+      // Recover if another tab/device created the doc at the same instant
+      const retrySnap = await getDocFromServer(ref);
+      if (retrySnap.exists()) {
+        await updateDoc(ref, {
+          encryptionKey: clean.encryptionKey,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      }
+      throw createError;
     }
   } catch (error) {
     handleFirestoreError(
