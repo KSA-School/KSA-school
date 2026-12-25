@@ -4,7 +4,21 @@
  */
 
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, GraduationCap, Loader2, Menu, X } from 'lucide-react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User as FirebaseUser,
+} from 'firebase/auth';
+import {
+  ArrowLeft,
+  GraduationCap,
+  Loader2,
+  LogOut,
+  Menu,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import type { AdminSubPage } from './components/AdminPanel';
 import AiChatPage from './components/AiChatPage';
 import BookDistributionNoticeModal from './components/BookDistributionNoticeModal';
@@ -53,7 +67,6 @@ import {
   resetTodayQuizLeaderboardFromFirestore,
   saveAiHomeConfigToFirestore,
   saveHomeNoticeConfigToFirestore,
-  saveWhatsAppCodeConfigToFirestore,
   saveMarksheetToFirestore,
   saveUserProfileToFirestore,
   upsertUserProfileBasicFieldsInFirestore,
@@ -63,7 +76,6 @@ import {
   subscribeAiHomeConfig,
   subscribeDirectoryEntries,
   subscribeHomeNoticeConfig,
-  subscribeWhatsAppCodeConfig,
   subscribeMarksheets,
   subscribePhotoPosts,
   subscribeTodayQuizLeaderboard,
@@ -77,7 +89,12 @@ import {
   updateQuizQuestionInFirestore,
   type SnapshotMeta,
 } from './services/firestoreService';
-import { isNetworkOrOfflineError } from './firebase';
+import {
+  ADMIN_EMAIL,
+  auth,
+  googleProvider,
+  isNetworkOrOfflineError,
+} from './firebase';
 import {
   DEFAULT_AI_HOME_CONFIG,
   type AiHomeConfig,
@@ -88,10 +105,6 @@ import {
   isHomeNoticeActive,
   type HomeNoticeConfig,
 } from './types/homeNotice';
-import {
-  DEFAULT_WHATSAPP_CODE_CONFIG,
-  type WhatsAppCodeConfig,
-} from './types/whatsappCode';
 import {
   createEmptyUserProfile,
   phoneToUserId,
@@ -572,9 +585,15 @@ function SchoolApp() {
   const [homeNoticeConfig, setHomeNoticeConfig] = useState<HomeNoticeConfig>(
     DEFAULT_HOME_NOTICE_CONFIG
   );
-  const [whatsappCodeConfig, setWhatsappCodeConfig] =
-    useState<WhatsAppCodeConfig>(DEFAULT_WHATSAPP_CODE_CONFIG);
-  const [whatsappCodeLoaded, setWhatsappCodeLoaded] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
+  const [adminLoginBusy, setAdminLoginBusy] = useState(false);
+  const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
+  const isAdminAuth = Boolean(
+    firebaseUser &&
+      firebaseUser.emailVerified &&
+      (firebaseUser.email ?? '').toLowerCase() === ADMIN_EMAIL
+  );
   const [homeNoticeLoaded, setHomeNoticeLoaded] = useState<boolean>(false);
   const [dismissedNoticeKey, setDismissedNoticeKey] = useState<string | null>(
     null
@@ -853,7 +872,66 @@ function SchoolApp() {
   }, [loadedSlices.contacts, handleSliceError, handleSliceMeta]);
 
   useEffect(() => {
-    if (!loadedSlices.directory) return;
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setFirebaseAuthReady(true);
+      if (
+        user &&
+        user.emailVerified &&
+        (user.email ?? '').toLowerCase() === ADMIN_EMAIL
+      ) {
+        setAdminLoginError(null);
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  const handleAdminGoogleLogin = useCallback(async () => {
+    setAdminLoginBusy(true);
+    setAdminLoginError(null);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const email = (cred.user.email ?? '').toLowerCase();
+      if (!cred.user.emailVerified || email !== ADMIN_EMAIL) {
+        setAdminLoginError(
+          `এই অ্যাকাউন্টটি (${cred.user.email ?? 'অজানা'}) এডমিন হিসেবে অনুমোদিত নয়। অনুগ্রহ করে অনুমোদিত Google অ্যাকাউন্ট ব্যবহার করুন।`
+        );
+      }
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setAdminLoginError('লগইন পপআপ বন্ধ করা হয়েছে। আবার চেষ্টা করুন।');
+      } else {
+        setAdminLoginError(
+          error instanceof Error
+            ? `Google লগইন সম্পন্ন হয়নি: ${error.message}`
+            : 'Google লগইন সম্পন্ন হয়নি। আবার চেষ্টা করুন।'
+        );
+      }
+    } finally {
+      setAdminLoginBusy(false);
+    }
+  }, []);
+
+  const handleAdminGoogleLogout = useCallback(() => {
+    setAdminLoginError(null);
+    void signOut(auth);
+  }, []);
+
+  useEffect(() => {
+    if (!isAdminAuth) {
+      hasDirectoryRef.current = false;
+      setDirectoryEntries([]);
+      hasMarksheetsRef.current = false;
+      setMarksheets({});
+    }
+  }, [isAdminAuth]);
+
+  useEffect(() => {
+    if (!loadedSlices.directory || !isAdminAuth) return;
     return subscribeDirectoryEntries(
       (items) => {
         hasDirectoryRef.current = items.length > 0;
@@ -862,10 +940,10 @@ function SchoolApp() {
       (err) => handleSliceError('directory', hasDirectoryRef.current, err),
       (meta) => handleSliceMeta('directory', meta)
     );
-  }, [loadedSlices.directory, handleSliceError, handleSliceMeta]);
+  }, [loadedSlices.directory, isAdminAuth, handleSliceError, handleSliceMeta]);
 
   useEffect(() => {
-    if (!loadedSlices.marksheets) return;
+    if (!loadedSlices.marksheets || !isAdminAuth) return;
     return subscribeMarksheets(
       (map) => {
         hasMarksheetsRef.current = Object.keys(map).length > 0;
@@ -874,7 +952,7 @@ function SchoolApp() {
       (err) => handleSliceError('marksheets', hasMarksheetsRef.current, err),
       (meta) => handleSliceMeta('marksheets', meta)
     );
-  }, [loadedSlices.marksheets, handleSliceError, handleSliceMeta]);
+  }, [loadedSlices.marksheets, isAdminAuth, handleSliceError, handleSliceMeta]);
 
   useEffect(() => {
     if (!loadedSlices.quiz) return;
@@ -967,18 +1045,6 @@ function SchoolApp() {
       (meta) => handleSliceMeta('homeNotice', meta)
     );
   }, [handleSliceError, handleSliceMeta]);
-
-  useEffect(() => {
-    return subscribeWhatsAppCodeConfig(
-      (cfg) => {
-        setWhatsappCodeConfig(cfg);
-        setWhatsappCodeLoaded(true);
-      },
-      () => {
-        setWhatsappCodeLoaded(true);
-      }
-    );
-  }, []);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -1610,67 +1676,147 @@ function SchoolApp() {
         )}
         {activePage === 'admin' && (
           <div className="flex-1 w-full pb-24">
-            <Suspense
-              fallback={
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className="flex-1 min-h-[260px] bg-[#F8FAFC] flex flex-col items-center justify-center gap-3 text-slate-600 px-4 py-12"
-                >
-                  <Loader2
-                    className="w-6 h-6 animate-spin text-slate-800"
-                    aria-hidden="true"
-                  />
-                  <span className="text-sm font-medium">
-                    এডমিন প্যানেল লোড হচ্ছে...
-                  </span>
+            {!firebaseAuthReady ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex-1 min-h-[260px] bg-[#F8FAFC] flex flex-col items-center justify-center gap-3 text-slate-600 px-4 py-12"
+              >
+                <Loader2
+                  className="w-6 h-6 animate-spin text-slate-800"
+                  aria-hidden="true"
+                />
+                <span className="text-sm font-medium">যাচাই হচ্ছে...</span>
+              </div>
+            ) : !isAdminAuth ? (
+              <section
+                aria-label="এডমিন লগইন"
+                className="w-full max-w-md mx-auto px-4 py-12 sm:py-16"
+              >
+                <div className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm text-center space-y-5">
+                  <div className="mx-auto w-14 h-14 rounded-2xl bg-slate-900 text-white flex items-center justify-center shadow-sm">
+                    <ShieldCheck className="w-7 h-7" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-2">
+                    <h1 className="text-xl sm:text-2xl font-semibold text-slate-900">
+                      এডমিন লগইন
+                    </h1>
+                    <p className="text-sm text-slate-600 leading-relaxed">
+                      নিরাপত্তার জন্য শুধুমাত্র অনুমোদিত Google অ্যাকাউন্ট দিয়ে
+                      এডমিন প্যানেলে প্রবেশ করা যাবে।
+                    </p>
+                  </div>
+
+                  {firebaseUser && (
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-left text-xs text-amber-900 space-y-2">
+                      <p className="font-medium">
+                        বর্তমানে লগইন করা আছে: {firebaseUser.email ?? 'অজানা'}
+                      </p>
+                      <p>এই অ্যাকাউন্টে এডমিন অনুমতি নেই।</p>
+                      <button
+                        type="button"
+                        onClick={handleAdminGoogleLogout}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-semibold text-amber-900 hover:bg-amber-100 transition-colors cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>লগআউট করুন</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {adminLoginError && (
+                    <div
+                      role="alert"
+                      className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800 text-left"
+                    >
+                      {adminLoginError}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={adminLoginBusy}
+                    onClick={() => void handleAdminGoogleLogin()}
+                    className="w-full h-12 rounded-2xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-60 transition-colors inline-flex items-center justify-center gap-2.5 cursor-pointer"
+                  >
+                    {adminLoginBusy ? (
+                      <Loader2
+                        className="w-4 h-4 animate-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    <span>
+                      {adminLoginBusy
+                        ? 'লগইন হচ্ছে...'
+                        : 'Google দিয়ে এডমিন লগইন'}
+                    </span>
+                  </button>
                 </div>
-              }
-            >
-              <AdminPanel
-                subPage={adminSubPage}
-                onChangeSubPage={setAdminSubPage}
-                images={galleryImages}
-                onAddImages={handleAddImages}
-                onRemoveImage={handleRemoveImage}
-                activeUser={activeUserProfile}
-                photoPosts={photoPosts}
-                videoPosts={videoPosts}
-                onCreatePost={createPhotoPostInFirestore}
-                onDeletePost={deletePhotoPostFromFirestore}
-                onCreateVideo={createVideoPostInFirestore}
-                onDeleteVideo={deleteVideoPostFromFirestore}
-                directoryEntries={directoryEntries}
-                onAddDirectoryEntry={handleAddDirectoryEntry}
-                onUpdateDirectoryEntry={handleUpdateDirectoryEntry}
-                onApproveDirectoryEntries={handleApproveDirectoryEntries}
-                onCancelDirectoryEntries={handleCancelDirectoryEntries}
-                marksheets={marksheets}
-                marksheetClass={marksheetClass}
-                onSelectMarksheetClass={setMarksheetClass}
-                marksheetStudentId={marksheetStudentId}
-                onSelectMarksheetStudentId={setMarksheetStudentId}
-                onSaveMarksheet={handleSaveMarksheet}
-                quizQuestions={quizQuestions}
-                todayLeaderboardEntries={quizLeaderboard}
-                todayDateKey={todayDateKey}
-                onAddQuizQuestion={handleAddQuizQuestion}
-                onUpdateQuizQuestion={handleUpdateQuizQuestion}
-                onDeleteQuizQuestion={handleDeleteQuizQuestion}
-                onResetAllTodayPlays={handleResetAllTodayPlays}
-                onResetSingleUserPlay={handleResetSingleUserPlay}
-                aiHomeConfig={aiHomeConfig}
-                onSaveAiHomeConfig={saveAiHomeConfigToFirestore}
-                homeNoticeConfig={homeNoticeConfig}
-                onSaveHomeNoticeConfig={saveHomeNoticeConfigToFirestore}
-                whatsappCodeConfig={whatsappCodeConfig}
-                whatsappCodeLoaded={whatsappCodeLoaded}
-                onSaveWhatsAppCodeConfig={saveWhatsAppCodeConfigToFirestore}
-                onOpenStudentPanel={() => navigateTo('student')}
-                onOpenContact={() => openContactFrom('admin')}
-                onOpenVoiceTool={() => setVoiceToolOpen(true)}
-              />
-            </Suspense>
+              </section>
+            ) : (
+              <Suspense
+                fallback={
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="flex-1 min-h-[260px] bg-[#F8FAFC] flex flex-col items-center justify-center gap-3 text-slate-600 px-4 py-12"
+                  >
+                    <Loader2
+                      className="w-6 h-6 animate-spin text-slate-800"
+                      aria-hidden="true"
+                    />
+                    <span className="text-sm font-medium">
+                      এডমিন প্যানেল লোড হচ্ছে...
+                    </span>
+                  </div>
+                }
+              >
+                <AdminPanel
+                  subPage={adminSubPage}
+                  onChangeSubPage={setAdminSubPage}
+                  images={galleryImages}
+                  onAddImages={handleAddImages}
+                  onRemoveImage={handleRemoveImage}
+                  activeUser={activeUserProfile}
+                  photoPosts={photoPosts}
+                  videoPosts={videoPosts}
+                  onCreatePost={createPhotoPostInFirestore}
+                  onDeletePost={deletePhotoPostFromFirestore}
+                  onCreateVideo={createVideoPostInFirestore}
+                  onDeleteVideo={deleteVideoPostFromFirestore}
+                  directoryEntries={directoryEntries}
+                  onAddDirectoryEntry={handleAddDirectoryEntry}
+                  onUpdateDirectoryEntry={handleUpdateDirectoryEntry}
+                  onApproveDirectoryEntries={handleApproveDirectoryEntries}
+                  onCancelDirectoryEntries={handleCancelDirectoryEntries}
+                  marksheets={marksheets}
+                  marksheetClass={marksheetClass}
+                  onSelectMarksheetClass={setMarksheetClass}
+                  marksheetStudentId={marksheetStudentId}
+                  onSelectMarksheetStudentId={setMarksheetStudentId}
+                  onSaveMarksheet={handleSaveMarksheet}
+                  quizQuestions={quizQuestions}
+                  todayLeaderboardEntries={quizLeaderboard}
+                  todayDateKey={todayDateKey}
+                  onAddQuizQuestion={handleAddQuizQuestion}
+                  onUpdateQuizQuestion={handleUpdateQuizQuestion}
+                  onDeleteQuizQuestion={handleDeleteQuizQuestion}
+                  onResetAllTodayPlays={handleResetAllTodayPlays}
+                  onResetSingleUserPlay={handleResetSingleUserPlay}
+                  aiHomeConfig={aiHomeConfig}
+                  onSaveAiHomeConfig={saveAiHomeConfigToFirestore}
+                  homeNoticeConfig={homeNoticeConfig}
+                  onSaveHomeNoticeConfig={saveHomeNoticeConfigToFirestore}
+                  adminEmail={firebaseUser?.email}
+                  onAdminLogout={handleAdminGoogleLogout}
+                  onOpenStudentPanel={() => navigateTo('student')}
+                  onOpenContact={() => openContactFrom('admin')}
+                  onOpenVoiceTool={() => setVoiceToolOpen(true)}
+                />
+              </Suspense>
+            )}
           </div>
         )}
         {activePage === 'contact' &&
@@ -1770,8 +1916,6 @@ function SchoolApp() {
       <WhatsAppVerificationModal
         isOpen={Boolean(pendingWhatsAppVerify)}
         studentData={pendingWhatsAppVerify}
-        encryptionKey={whatsappCodeConfig.encryptionKey}
-        isKeyLoaded={whatsappCodeLoaded}
         onConfirmSent={handleConfirmWhatsAppSent}
       />
       {isBookNoticeActive && (

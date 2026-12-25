@@ -6,6 +6,16 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'h2097909@gmail.com';
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -16,6 +26,22 @@ service cloud.firestore {
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidBoundedStringList(items, maxLen, minItem, maxItem) {
+      return items is list &&
+        items.size() <= maxLen &&
+        (
+          items.size() == 0 ||
+          (
+            items[0] is string &&
+            items[0].size() >= minItem &&
+            items[0].size() <= maxItem &&
+            items[items.size() - 1] is string &&
+            items[items.size() - 1].size() >= minItem &&
+            items[items.size() - 1].size() <= maxItem
+          )
+        );
     }
 
     function isValidClassName(cls) {
@@ -197,7 +223,7 @@ service cloud.firestore {
         ]) &&
         (!('questionType' in data) || (data.questionType is string && data.questionType in ['mcq', 'text'])) &&
         (!('expectedAnswer' in data) || (data.expectedAnswer is string && data.expectedAnswer.size() <= 200)) &&
-        (!('answerTiles' in data) || (data.answerTiles is list && data.answerTiles.size() <= 40 && (data.answerTiles.size() == 0 || (data.answerTiles[0] is string && data.answerTiles[0].size() <= 16)))) &&
+        (!('answerTiles' in data) || isValidBoundedStringList(data.answerTiles, 40, 1, 16)) &&
         data.question is string && data.question.size() <= 500 &&
         (!('questionReadAloud' in data) || data.questionReadAloud is bool) &&
         (!('questionPronunciation' in data) || (data.questionPronunciation is string && data.questionPronunciation.size() <= 300)) &&
@@ -289,23 +315,28 @@ service cloud.firestore {
     match /galleryImages/{imageId} {
       allow get: if isValidId(imageId) && (resource == null || existing().isPublic == true);
       allow list: if existing().isPublic == true;
-      allow create: if isValidId(imageId) &&
+      allow create: if isAdmin() &&
+        isValidId(imageId) &&
         isValidGalleryImage(incoming()) &&
         incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isValidId(imageId);
+      allow delete: if isAdmin() && isValidId(imageId);
     }
 
     match /directoryEntries/{entryId} {
-      allow get: if isValidId(entryId);
-      allow list: if request.query.limit != null && request.query.limit <= 200;
+      allow get: if isAdmin() && isValidId(entryId);
+      allow list: if isAdmin() && request.query.limit != null && request.query.limit <= 200;
       allow create: if isValidId(entryId) &&
         isValidDirectoryEntry(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         incoming().approved == false &&
-        incoming().status in ['pending', 'applied'];
-      allow update: if isValidId(entryId) &&
+        (
+          (isAdmin() && incoming().status in ['pending', 'applied']) ||
+          (!isAdmin() && incoming().status == 'applied')
+        );
+      allow update: if isAdmin() &&
+        isValidId(entryId) &&
         isValidDirectoryEntry(incoming()) &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
@@ -337,25 +368,27 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(entryId);
+      allow delete: if isAdmin() && isValidId(entryId);
     }
 
     match /contacts/{contactId} {
       allow get: if isValidId(contactId) && (resource == null || existing().isPublic == true);
       allow list: if existing().isPublic == true;
-      allow create: if isValidId(contactId) &&
+      allow create: if isAdmin() &&
+        isValidId(contactId) &&
         isValidContactEntry(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         existsAfter(/databases/$(database)/documents/directoryEntries/$(contactId));
-      allow update: if isValidId(contactId) &&
+      allow update: if isAdmin() &&
+        isValidId(contactId) &&
         isValidContactEntry(incoming()) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'roll', 'memberId', 'className', 'mobile', 'gmail', 'photoDataUrl', 'updatedAt'
         ]);
-      allow delete: if isValidId(contactId);
+      allow delete: if isAdmin() && isValidId(contactId);
     }
 
     match /conversations/{conversationId} {
@@ -373,7 +406,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagePreview', 'updatedAt']);
-      allow delete: if isValidId(conversationId);
+      allow delete: if isAdmin() && isValidId(conversationId);
 
       match /messages/{messageId} {
         allow get: if isValidId(conversationId) &&
@@ -387,20 +420,22 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           exists(/databases/$(database)/documents/conversations/$(conversationId));
         allow update: if false;
-        allow delete: if isValidId(conversationId) && isValidId(messageId);
+        allow delete: if isAdmin() && isValidId(conversationId) && isValidId(messageId);
       }
     }
 
     match /marksheets/{studentId} {
-      allow get: if isValidId(studentId);
-      allow list: if request.query.limit != null && request.query.limit <= 200;
-      allow create: if isValidId(studentId) &&
+      allow get: if isAdmin() && isValidId(studentId);
+      allow list: if isAdmin() && request.query.limit != null && request.query.limit <= 200;
+      allow create: if isAdmin() &&
+        isValidId(studentId) &&
         isValidMarksheet(incoming()) &&
         incoming().studentId == studentId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         exists(/databases/$(database)/documents/directoryEntries/$(studentId));
-      allow update: if isValidId(studentId) &&
+      allow update: if isAdmin() &&
+        isValidId(studentId) &&
         isValidMarksheet(incoming()) &&
         incoming().studentId == existing().studentId &&
         incoming().createdAt == existing().createdAt &&
@@ -408,17 +443,19 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'className', 'marks', 'total', 'hasMarks', 'updatedBy', 'updatedAt'
         ]);
-      allow delete: if isValidId(studentId);
+      allow delete: if isAdmin() && isValidId(studentId);
     }
 
     match /quizQuestions/{questionId} {
       allow get: if isValidId(questionId);
       allow list: if request.query.limit != null && request.query.limit <= 100;
-      allow create: if isValidId(questionId) &&
+      allow create: if isAdmin() &&
+        isValidId(questionId) &&
         isValidQuizQuestion(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isValidId(questionId) &&
+      allow update: if isAdmin() &&
+        isValidId(questionId) &&
         isValidQuizQuestion(incoming()) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
@@ -431,7 +468,7 @@ service cloud.firestore {
           'optionD', 'optionDReadAloud', 'optionDPronunciation', 'optionDImage', 'optionDAudio',
           'correctIndex', 'updatedAt'
         ]);
-      allow delete: if isValidId(questionId);
+      allow delete: if isAdmin() && isValidId(questionId);
     }
 
     match /userProfiles/{profileId} {
@@ -461,7 +498,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if false;
-      allow delete: if isValidId(entryId);
+      allow delete: if isAdmin() && isValidId(entryId);
     }
 
     function isValidPhotoPost(data) {
@@ -484,9 +521,7 @@ service cloud.firestore {
         data.caption is string && data.caption.size() <= 1000 &&
         data.imageDataUrl is string && data.imageDataUrl.size() <= 750000 &&
         (data.caption.size() >= 1 || data.imageDataUrl.size() >= 20) &&
-        data.likedByUserIds is list &&
-        data.likedByUserIds.size() <= 500 &&
-        (data.likedByUserIds.size() == 0 || (data.likedByUserIds[0] is string && data.likedByUserIds[0].size() >= 1 && data.likedByUserIds[0].size() <= 128)) &&
+        isValidBoundedStringList(data.likedByUserIds, 500, 1, 128) &&
         data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 500 &&
         data.likesCount == data.likedByUserIds.size() &&
         data.commentsCount is number && data.commentsCount >= 0 && data.commentsCount <= 100000 &&
@@ -540,9 +575,12 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['sharesCount', 'updatedAt']) &&
             incoming().sharesCount == existing().sharesCount + 1
           ) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'authorName', 'authorRoll', 'authorClass', 'updatedAt'])
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'authorName', 'authorRoll', 'authorClass', 'updatedAt'])
+          )
         );
-      allow delete: if isValidId(postId);
+      allow delete: if isAdmin() && isValidId(postId);
 
       match /comments/{commentId} {
         allow get: if isValidId(postId) &&
@@ -559,7 +597,7 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           exists(/databases/$(database)/documents/photoPosts/$(postId));
         allow update: if false;
-        allow delete: if isValidId(postId) && isValidId(commentId);
+        allow delete: if isAdmin() && isValidId(postId) && isValidId(commentId);
       }
     }
 
@@ -584,9 +622,7 @@ service cloud.firestore {
         data.youtubeUrl is string && data.youtubeUrl.size() >= 10 && data.youtubeUrl.size() <= 300 &&
         data.youtubeVideoId is string && data.youtubeVideoId.size() == 11 && data.youtubeVideoId.matches('^[a-zA-Z0-9_\\-]{11}$') &&
         data.isShort is bool &&
-        data.likedByUserIds is list &&
-        data.likedByUserIds.size() <= 500 &&
-        (data.likedByUserIds.size() == 0 || (data.likedByUserIds[0] is string && data.likedByUserIds[0].size() >= 1 && data.likedByUserIds[0].size() <= 128)) &&
+        isValidBoundedStringList(data.likedByUserIds, 500, 1, 128) &&
         data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 500 &&
         data.likesCount == data.likedByUserIds.size() &&
         (!('commentsCount' in data) || (data.commentsCount is number && data.commentsCount >= 0 && data.commentsCount <= 100000)) &&
@@ -645,7 +681,7 @@ service cloud.firestore {
             incoming().sharesCount == existing().sharesCount + 1
           )
         );
-      allow delete: if isValidId(videoId);
+      allow delete: if isAdmin() && isValidId(videoId);
 
       match /comments/{commentId} {
         allow get: if isValidId(videoId) &&
@@ -662,7 +698,7 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           exists(/databases/$(database)/documents/videoPosts/$(videoId));
         allow update: if false;
-        allow delete: if isValidId(videoId) && isValidId(commentId);
+        allow delete: if isAdmin() && isValidId(videoId) && isValidId(commentId);
       }
     }
 
@@ -678,16 +714,7 @@ service cloud.firestore {
         data.welcomeTitle.size() <= 120 &&
         data.welcomeSubtitle is string &&
         data.welcomeSubtitle.size() <= 300 &&
-        data.starterPrompts is list &&
-        data.starterPrompts.size() <= 6 &&
-        (
-          data.starterPrompts.size() == 0 ||
-          (
-            data.starterPrompts[0] is string &&
-            data.starterPrompts[0].size() >= 1 &&
-            data.starterPrompts[0].size() <= 160
-          )
-        ) &&
+        isValidBoundedStringList(data.starterPrompts, 6, 1, 160) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -722,27 +749,19 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidWhatsAppCodeConfig(data) {
-      return data.keys().hasAll(['encryptionKey', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['encryptionKey', 'createdAt', 'updatedAt']) &&
-        data.encryptionKey is string &&
-        data.encryptionKey.size() <= 200 &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
     match /appConfig/{configId} {
-      allow get: if isValidId(configId) && configId in ['ai_home', 'home_notice', 'whatsapp_code'];
+      allow get: if isValidId(configId) && configId in ['ai_home', 'home_notice'];
       allow list: if false;
-      allow create: if isValidId(configId) &&
+      allow create: if isAdmin() &&
+        isValidId(configId) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
           (configId == 'ai_home' && isValidAiHomeConfig(incoming())) ||
-          (configId == 'home_notice' && isValidHomeNoticeConfig(incoming())) ||
-          (configId == 'whatsapp_code' && isValidWhatsAppCodeConfig(incoming()))
+          (configId == 'home_notice' && isValidHomeNoticeConfig(incoming()))
         );
-      allow update: if isValidId(configId) &&
+      allow update: if isAdmin() &&
+        isValidId(configId) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
@@ -758,13 +777,6 @@ service cloud.firestore {
             isValidHomeNoticeConfig(incoming()) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'enabled', 'title', 'subtitle', 'bannerText', 'body', 'startAt', 'endAt', 'updatedAt'
-            ])
-          ) ||
-          (
-            configId == 'whatsapp_code' &&
-            isValidWhatsAppCodeConfig(incoming()) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'encryptionKey', 'updatedAt'
             ])
           )
         );

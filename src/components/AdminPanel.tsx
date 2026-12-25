@@ -6,6 +6,7 @@ import {
   ImagePlus,
   KeyRound,
   Loader2,
+  LogOut,
   Megaphone,
   Mic,
   Phone,
@@ -29,7 +30,6 @@ import type {
 } from '../types/quiz';
 import type { AiHomeConfig } from '../types/ai';
 import type { HomeNoticeConfig } from '../types/homeNotice';
-import type { WhatsAppCodeConfig } from '../types/whatsappCode';
 // Lazy-load each admin sub-view so opening the dashboard stays lightweight
 const AiConfigAdminView = lazy(() => import('./AiConfigAdminView'));
 const GalleryUploadView = lazy(() => import('./GalleryUploadView'));
@@ -130,9 +130,8 @@ interface AdminPanelProps {
   onSaveAiHomeConfig: (config: AiHomeConfig) => Promise<void>;
   homeNoticeConfig: HomeNoticeConfig;
   onSaveHomeNoticeConfig: (config: HomeNoticeConfig) => Promise<void>;
-  whatsappCodeConfig: WhatsAppCodeConfig;
-  whatsappCodeLoaded?: boolean;
-  onSaveWhatsAppCodeConfig: (config: WhatsAppCodeConfig) => Promise<void>;
+  adminEmail?: string | null;
+  onAdminLogout?: () => void;
 }
 
 export default function AdminPanel({
@@ -174,9 +173,8 @@ export default function AdminPanel({
   onSaveAiHomeConfig,
   homeNoticeConfig,
   onSaveHomeNoticeConfig,
-  whatsappCodeConfig,
-  whatsappCodeLoaded = true,
-  onSaveWhatsAppCodeConfig,
+  adminEmail,
+  onAdminLogout,
 }: AdminPanelProps) {
   if (subPage === 'upload') {
     return (
@@ -277,11 +275,7 @@ export default function AdminPanel({
   if (subPage === 'whatsapp-code') {
     return (
       <Suspense fallback={<AdminSubPageFallback label="WhatsApp কোড" />}>
-        <WhatsAppCodeAdminView
-          config={whatsappCodeConfig}
-          isLoaded={whatsappCodeLoaded}
-          onSaveConfig={onSaveWhatsAppCodeConfig}
-        />
+        <WhatsAppCodeAdminView />
       </Suspense>
     );
   }
@@ -291,9 +285,28 @@ export default function AdminPanel({
       aria-label="এডমিন প্যানেল"
       className="w-full max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-6"
     >
-      <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 text-center">
-        এডমিনকে স্বাগতম
-      </h1>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 text-center sm:text-left">
+            এডমিনকে স্বাগতম
+          </h1>
+          {adminEmail && (
+            <p className="text-xs font-medium text-slate-500 text-center sm:text-left mt-1">
+              {adminEmail}
+            </p>
+          )}
+        </div>
+        {onAdminLogout && (
+          <button
+            type="button"
+            onClick={onAdminLogout}
+            className="inline-flex items-center justify-center gap-2 self-center sm:self-auto h-10 px-4 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 transition-colors cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" aria-hidden="true" />
+            <span>লগআউট</span>
+          </button>
+        )}
+      </div>
 
       {/* Group 1: Students & Results */}
       <div className="rounded-3xl border border-slate-200 bg-white/90 p-5 shadow-xs space-y-4">

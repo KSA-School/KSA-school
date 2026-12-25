@@ -137,11 +137,6 @@ import {
   type HomeNoticeConfig,
 } from '../types/homeNotice';
 import {
-  DEFAULT_WHATSAPP_CODE_CONFIG,
-  sanitizeWhatsAppCodeConfig,
-  type WhatsAppCodeConfig,
-} from '../types/whatsappCode';
-import {
   uploadAudioWithFallback,
   uploadImageWithFallback,
 } from '../utils/mediaUpload';
@@ -552,35 +547,8 @@ export function submitWhatsAppApplicationToFirestore(
   const task = (async () => {
     const path = `directoryEntries/${phoneId}`;
     const ref = doc(db, 'directoryEntries', phoneId);
-    const applyUpdateIfNeeded = async (
-      data: Record<string, unknown>
-    ): Promise<void> => {
-      if (data.approved === true || data.status === 'approved') {
-        return;
-      }
-      const existingMobileNormalized =
-        typeof data.mobileNormalized === 'string'
-          ? data.mobileNormalized.trim()
-          : '';
-      if (data.status !== 'applied' || !existingMobileNormalized) {
-        const patch: Record<string, unknown> = {
-          status: 'applied',
-          updatedAt: serverTimestamp(),
-        };
-        if (!existingMobileNormalized) {
-          patch.mobileNormalized = normalizedMobile;
-        }
-        await updateDoc(ref, patch);
-      }
-    };
 
     try {
-      const snap = await getDocFromServer(ref);
-      if (snap.exists()) {
-        await applyUpdateIfNeeded(snap.data());
-        return;
-      }
-
       let profileName = (submitted?.name ?? '').trim().slice(0, 100);
       let profileRoll = (submitted?.roll ?? '').trim().slice(0, 30);
       let profileClass: ClassOption = isValidClassName(submitted?.className)
@@ -653,15 +621,17 @@ export function submitWhatsAppApplicationToFirestore(
         if (isNetworkOrOfflineError(createError)) {
           return;
         }
-        // Handle cross-tab race where another tab created the document simultaneously
-        try {
-          const retrySnap = await getDocFromServer(ref);
-          if (retrySnap.exists()) {
-            await applyUpdateIfNeeded(retrySnap.data());
-            return;
-          }
-        } catch {
-          // Fall through to report original error
+        const msg =
+          createError instanceof Error
+            ? createError.message.toLowerCase()
+            : String(createError).toLowerCase();
+        // Because non-admins cannot read directoryEntries (PII protection), a permission
+        // denial on create simply indicates the record already exists on the server.
+        if (
+          msg.includes('permission') ||
+          msg.includes('already exists')
+        ) {
+          return;
         }
         throw createError;
       }
@@ -2782,102 +2752,6 @@ export async function saveHomeNoticeConfigToFirestore(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, HOME_NOTICE_CONFIG_PATH);
-  }
-}
-
-const WHATSAPP_CODE_CONFIG_PATH = 'appConfig/whatsapp_code';
-
-export function subscribeWhatsAppCodeConfig(
-  onData: (config: WhatsAppCodeConfig) => void,
-  onError?: (err: Error) => void,
-  onMeta?: (meta: SnapshotMeta) => void
-): () => void {
-  const ref = doc(db, 'appConfig', 'whatsapp_code');
-  let hasReceivedData = false;
-
-  const processSnapshot = (snap: DocumentSnapshot<DocumentData>) => {
-    const fromCache = Boolean(snapshotFromCache(snap));
-    if (!fromCache || snap.exists()) {
-      hasReceivedData = true;
-    }
-    onMeta?.({
-      fromCache,
-      hasPendingWrites: Boolean(snap.metadata.hasPendingWrites),
-    });
-    if (!snap.exists()) {
-      if (!fromCache) {
-        onData(DEFAULT_WHATSAPP_CODE_CONFIG);
-      }
-      return;
-    }
-    const data = snap.data();
-    onData(
-      sanitizeWhatsAppCodeConfig({
-        encryptionKey:
-          typeof data.encryptionKey === 'string' ? data.encryptionKey : '',
-      })
-    );
-  };
-
-  function snapshotFromCache(snap: DocumentSnapshot<DocumentData>): boolean {
-    return Boolean(snap.metadata.fromCache);
-  }
-
-  return onSnapshot(ref, processSnapshot, (error) => {
-    if (!onError) return;
-    handleDocSnapshotError({
-      error,
-      path: WHATSAPP_CODE_CONFIG_PATH,
-      ref,
-      hasData: () => hasReceivedData,
-      onCacheSnapshot: processSnapshot,
-      onMeta,
-      onError,
-    });
-  });
-}
-
-export async function saveWhatsAppCodeConfigToFirestore(
-  config: WhatsAppCodeConfig
-): Promise<void> {
-  const clean = sanitizeWhatsAppCodeConfig(config);
-  const ref = doc(db, 'appConfig', 'whatsapp_code');
-  try {
-    const snap = await getDocFromServer(ref);
-    if (snap.exists()) {
-      await updateDoc(ref, {
-        encryptionKey: clean.encryptionKey,
-        updatedAt: serverTimestamp(),
-      });
-      return;
-    }
-    try {
-      await setDoc(ref, {
-        encryptionKey: clean.encryptionKey,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (createError) {
-      if (isNetworkOrOfflineError(createError)) {
-        throw createError;
-      }
-      // Recover if another tab/device created the doc at the same instant
-      const retrySnap = await getDocFromServer(ref);
-      if (retrySnap.exists()) {
-        await updateDoc(ref, {
-          encryptionKey: clean.encryptionKey,
-          updatedAt: serverTimestamp(),
-        });
-        return;
-      }
-      throw createError;
-    }
-  } catch (error) {
-    handleFirestoreError(
-      error,
-      OperationType.WRITE,
-      WHATSAPP_CODE_CONFIG_PATH
-    );
   }
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   Copy,
@@ -7,87 +7,98 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  ShieldCheck,
   Unlock,
 } from 'lucide-react';
-import {
-  WHATSAPP_CODE_KEY_MAX_LEN,
-  type WhatsAppCodeConfig,
-} from '../types/whatsappCode';
+import { auth } from '../firebase';
 import {
   buildWhatsAppVerifyMessage,
   decryptCodeToText,
   encryptTextToCode,
+  fetchServerWhatsAppKeyStatus,
   parseCompactStudentCode,
+  requestServerDecryptWhatsAppCode,
 } from '../utils/whatsappCode';
-import { isNetworkOrOfflineError } from '../firebase';
 
-interface WhatsAppCodeAdminViewProps {
-  config: WhatsAppCodeConfig;
-  isLoaded?: boolean;
-  onSaveConfig: (next: WhatsAppCodeConfig) => Promise<void>;
-}
-
-export default function WhatsAppCodeAdminView({
-  config,
-  isLoaded = true,
-  onSaveConfig,
-}: WhatsAppCodeAdminViewProps) {
-  const [savedKey, setSavedKey] = useState(config.encryptionKey);
-  const [hasEditedKey, setHasEditedKey] = useState(false);
-  const [showSavedKey, setShowSavedKey] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+export default function WhatsAppCodeAdminView() {
+  const [serverKeyStatus, setServerKeyStatus] = useState<
+    'loading' | 'configured' | 'missing' | 'unavailable'
+  >('loading');
 
   const [plainText, setPlainText] = useState('');
   const [codeText, setCodeText] = useState('');
-  const [toolKey, setToolKey] = useState(config.encryptionKey);
-  const [showToolKey, setShowToolKey] = useState(false);
+  const [customKey, setCustomKey] = useState('');
+  const [showCustomKey, setShowCustomKey] = useState(false);
   const [toolBusy, setToolBusy] = useState(false);
   const [toolMsg, setToolMsg] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
   useEffect(() => {
-    if (!hasEditedKey) {
-      setSavedKey(config.encryptionKey);
-    }
-    setToolKey((prev) => prev || config.encryptionKey);
-  }, [config.encryptionKey, hasEditedKey]);
+    let active = true;
+    const checkStatus = async () => {
+      try {
+        const user = auth.currentUser;
+        if (!user) {
+          if (active) setServerKeyStatus('unavailable');
+          return;
+        }
+        const idToken = await user.getIdToken();
+        const result = await fetchServerWhatsAppKeyStatus(idToken);
+        if (!active) return;
+        if (!result) {
+          setServerKeyStatus('unavailable');
+        } else {
+          setServerKeyStatus(result.configured ? 'configured' : 'missing');
+        }
+      } catch {
+        if (active) setServerKeyStatus('unavailable');
+      }
+    };
+    void checkStatus();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const parsedPreview = parseCompactStudentCode(plainText);
 
-  const handleSaveKey = async (e: FormEvent) => {
-    e.preventDefault();
-    setSaveError(null);
-    setSaveSuccess(false);
-    const trimmed = savedKey.trim().slice(0, WHATSAPP_CODE_KEY_MAX_LEN);
-    setIsSaving(true);
+  const handleServerDecrypt = async () => {
+    setToolMsg(null);
+    if (!codeText.trim()) {
+      setToolMsg('WhatsApp থেকে আসা কোড বা পুরো মেসেজ বসান।');
+      return;
+    }
+    const user = auth.currentUser;
+    if (!user) {
+      setToolMsg('ডিকোড করতে অ্যাডমিন হিসেবে Google লগইন করুন।');
+      return;
+    }
+    setToolBusy(true);
     try {
-      await onSaveConfig({ encryptionKey: trimmed });
-      setHasEditedKey(false);
-      setToolKey(trimmed);
-      setSaveSuccess(true);
+      const idToken = await user.getIdToken();
+      const result = await requestServerDecryptWhatsAppCode(codeText, idToken);
+      setPlainText(result.text);
     } catch (err) {
-      if (isNetworkOrOfflineError(err)) {
-        setSaveError('ইন্টারনেট সংযোগ নেই। পরে আবার চেষ্টা করুন।');
-      } else {
-        setSaveError('Key সংরক্ষণ করা যায়নি। দয়া করে আবার চেষ্টা করুন।');
-      }
+      setToolMsg(
+        err instanceof Error
+          ? err.message
+          : 'লেখা বের করা যায়নি — কোড বা সার্ভারের key মিলছে না।'
+      );
     } finally {
-      setIsSaving(false);
+      setToolBusy(false);
     }
   };
 
   const handleToCode = async () => {
     setToolMsg(null);
     setCopiedCode(false);
-    if (!plainText || !toolKey.trim()) {
-      setToolMsg('লেখা আর key দুটোই দিন।');
+    if (!plainText || !customKey.trim()) {
+      setToolMsg('লোকাল টেস্টের জন্য লেখা আর কাস্টম key দুটোই দিন।');
       return;
     }
     setToolBusy(true);
     try {
-      const encoded = await encryptTextToCode(plainText, toolKey);
+      const encoded = await encryptTextToCode(plainText, customKey);
       setCodeText(encoded);
     } catch (err) {
       setToolMsg(
@@ -100,13 +111,17 @@ export default function WhatsAppCodeAdminView({
 
   const handleToText = async () => {
     setToolMsg(null);
-    if (!codeText.trim() || !toolKey.trim()) {
-      setToolMsg('কোড আর key দুটোই দিন।');
+    if (!codeText.trim()) {
+      setToolMsg('কোড অথবা পুরো WhatsApp মেসেজ এখানে বসান।');
+      return;
+    }
+    if (!customKey.trim()) {
+      await handleServerDecrypt();
       return;
     }
     setToolBusy(true);
     try {
-      const decoded = await decryptCodeToText(codeText, toolKey);
+      const decoded = await decryptCodeToText(codeText, customKey);
       setPlainText(decoded);
     } catch {
       setToolMsg('লেখা বের করা যায়নি — key বা কোড ভুল হতে পারে।');
@@ -138,96 +153,46 @@ export default function WhatsAppCodeAdminView({
           WhatsApp কোড ও ডিকোডার
         </h1>
         <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-          ব্যবহারকারীর নাম, রোল, শ্রেণি ও মোবাইল নম্বর সংক্ষিপ্ত করে গোপন key দিয়ে কোড বানিয়ে WhatsApp-এ পাঠানো হয়।
+          নিরাপত্তার জন্য গোপন key এখন সার্ভারে সংরক্ষিত থাকে। ব্রাউজার বা Firestore থেকে কেউ এটি দেখতে পারবে না।
         </p>
       </div>
 
-      {/* Saved Key Settings */}
-      <form
-        onSubmit={(e) => void handleSaveKey(e)}
-        className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-4"
-      >
-        <div className="flex items-center gap-2.5">
-          <span className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80 flex items-center justify-center shrink-0">
-            <KeyRound className="w-5 h-5" aria-hidden="true" />
+      {/* Server Key Status Card */}
+      <div className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-3">
+        <div className="flex items-start gap-3">
+          <span
+            className={`w-10 h-10 rounded-xl ring-1 flex items-center justify-center shrink-0 ${
+              serverKeyStatus === 'configured'
+                ? 'bg-emerald-50 text-emerald-700 ring-emerald-200/80'
+                : 'bg-amber-50 text-amber-700 ring-amber-200/80'
+            }`}
+          >
+            {serverKeyStatus === 'configured' ? (
+              <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+            ) : (
+              <KeyRound className="w-5 h-5" aria-hidden="true" />
+            )}
           </span>
-          <div>
+          <div className="space-y-1 min-w-0">
             <h2 className="text-sm sm:text-base font-bold text-slate-900">
-              গোপন Key সেট করুন
+              {serverKeyStatus === 'loading' && 'সার্ভার key যাচাই হচ্ছে...'}
+              {serverKeyStatus === 'configured' &&
+                'সার্ভার-সাইড গোপন key সক্রিয় আছে'}
+              {serverKeyStatus === 'missing' &&
+                'সার্ভারে WHATSAPP_CODE_KEY এখনো সেট করা হয়নি'}
+              {serverKeyStatus === 'unavailable' &&
+                'সার্ভার key স্ট্যাটাস এখন পড়া যায়নি'}
             </h2>
-            <p className="text-xs text-slate-500">
-              {!isLoaded
-                ? 'বর্তমান key লোড হচ্ছে...'
-                : config.encryptionKey
-                  ? 'একটি key সেট করা আছে — চাইলে পরিবর্তন করতে পারবেন।'
-                  : 'এখনো কোনো key সেট করা হয়নি।'}
+            <p className="text-xs text-slate-600 leading-relaxed">
+              আপনার হোস্টিং Secrets / Environment Variables-এ{' '}
+              <code className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 font-mono">
+                WHATSAPP_CODE_KEY
+              </code>{' '}
+              সেট করুন। ব্যবহারকারী WhatsApp-এ Hi পাঠানোর সময় সার্ভার নিজেই তথ্য এনক্রিপ্ট করে দেবে।
             </p>
           </div>
         </div>
-
-        <label className="block space-y-1.5">
-          <span className="text-xs font-semibold text-slate-700">গোপন Key</span>
-          <div className="relative">
-            <input
-              type={showSavedKey ? 'text' : 'password'}
-              maxLength={WHATSAPP_CODE_KEY_MAX_LEN}
-              value={savedKey}
-              onChange={(e) => {
-                setSavedKey(e.target.value);
-                setHasEditedKey(true);
-                setSaveSuccess(false);
-                setSaveError(null);
-              }}
-              placeholder="আপনার গোপন key লিখুন"
-              className="w-full h-11 pl-3.5 pr-11 rounded-xl border border-slate-300 bg-slate-50/70 focus:bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
-            />
-            <button
-              type="button"
-              onClick={() => setShowSavedKey((prev) => !prev)}
-              aria-label={showSavedKey ? 'Key লুকান' : 'Key দেখুন'}
-              className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-200/70 cursor-pointer"
-            >
-              {showSavedKey ? (
-                <EyeOff className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <Eye className="w-4 h-4" aria-hidden="true" />
-              )}
-            </button>
-          </div>
-        </label>
-
-        {saveError && (
-          <p
-            role="alert"
-            className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2 break-words"
-          >
-            {saveError}
-          </p>
-        )}
-
-        {saveSuccess && (
-          <p
-            role="status"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700"
-          >
-            <Check className="w-4 h-4" aria-hidden="true" />
-            <span>Key সংরক্ষণ করা হয়েছে।</span>
-          </p>
-        )}
-
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={isSaving || !isLoaded}
-            className="inline-flex items-center gap-2 h-11 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer transition-colors"
-          >
-            {isSaving && (
-              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-            )}
-            <span>Key সংরক্ষণ করুন</span>
-          </button>
-        </div>
-      </form>
+      </div>
 
       {/* Text <-> Code Converter / Decoder */}
       <div className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-4">
@@ -236,7 +201,9 @@ export default function WhatsAppCodeAdminView({
             লেখা ↔ কোড
           </h2>
           <p className="text-xs text-slate-500">
-            WhatsApp-এ আসা পুরো মেসেজ বা শুধু কোড নিচে বসিয়ে <strong className="text-slate-700">লেখা বের কর</strong> বাটনে চাপ দিন।
+            WhatsApp-এ আসা পুরো মেসেজ বা কোড নিচে বসিয়ে{' '}
+            <strong className="text-slate-700">লেখা বের কর</strong> বাটনে চাপ
+            দিন (কাস্টম key খালি রাখলে সার্ভারের key দিয়েই ডিকোড হবে)।
           </p>
         </div>
 
@@ -249,7 +216,7 @@ export default function WhatsAppCodeAdminView({
               setPlainText(e.target.value);
               setToolMsg(null);
             }}
-            placeholder="আসল লেখা এখানে লিখুন (যেমন: nপলাশr6c3mn01712345678)"
+            placeholder="আসল লেখা এখানে দেখাবে (যেমন: nপলাশr6c3mn01712345678)"
             className="w-full p-3 rounded-xl border border-slate-300 bg-slate-50/70 focus:bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-800"
           />
         </label>
@@ -295,7 +262,7 @@ export default function WhatsAppCodeAdminView({
                 {copiedCode ? (
                   <>
                     <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>কপি হয়েছে</span>
+                    <span>কপি হয়েছে</span>
                   </>
                 ) : (
                   <>
@@ -319,25 +286,27 @@ export default function WhatsAppCodeAdminView({
         </label>
 
         <label className="block space-y-1.5">
-          <span className="text-xs font-semibold text-slate-700">Key</span>
+          <span className="text-xs font-semibold text-slate-700">
+            কাস্টম Key (ঐচ্ছিক — শুধু লোকাল টেস্টের জন্য)
+          </span>
           <div className="relative">
             <input
-              type={showToolKey ? 'text' : 'password'}
-              value={toolKey}
+              type={showCustomKey ? 'text' : 'password'}
+              value={customKey}
               onChange={(e) => {
-                setToolKey(e.target.value);
+                setCustomKey(e.target.value);
                 setToolMsg(null);
               }}
-              placeholder="গোপন key"
+              placeholder="খালি রাখলে সার্ভারের key ব্যবহৃত হবে"
               className="w-full h-11 pl-3.5 pr-11 rounded-xl border border-slate-300 bg-slate-50/70 focus:bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-800"
             />
             <button
               type="button"
-              onClick={() => setShowToolKey((prev) => !prev)}
-              aria-label={showToolKey ? 'Key লুকান' : 'Key দেখুন'}
+              onClick={() => setShowCustomKey((prev) => !prev)}
+              aria-label={showCustomKey ? 'Key লুকান' : 'Key দেখুন'}
               className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-200/70 cursor-pointer"
             >
-              {showToolKey ? (
+              {showCustomKey ? (
                 <EyeOff className="w-4 h-4" aria-hidden="true" />
               ) : (
                 <Eye className="w-4 h-4" aria-hidden="true" />
@@ -349,7 +318,7 @@ export default function WhatsAppCodeAdminView({
         {toolMsg && (
           <p
             role="alert"
-            className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2"
+            className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2 break-words"
           >
             {toolMsg}
           </p>
@@ -359,20 +328,24 @@ export default function WhatsAppCodeAdminView({
           <button
             type="button"
             disabled={toolBusy}
+            onClick={() => void handleToText()}
+            className="inline-flex items-center justify-center gap-2 h-11 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer transition-colors"
+          >
+            {toolBusy ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Unlock className="w-4 h-4" aria-hidden="true" />
+            )}
+            <span>লেখা বের কর</span>
+          </button>
+          <button
+            type="button"
+            disabled={toolBusy}
             onClick={() => void handleToCode()}
             className="inline-flex items-center justify-center gap-2 h-11 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer transition-colors"
           >
             <Lock className="w-4 h-4" aria-hidden="true" />
             <span>কোডে রূপান্তর</span>
-          </button>
-          <button
-            type="button"
-            disabled={toolBusy}
-            onClick={() => void handleToText()}
-            className="inline-flex items-center justify-center gap-2 h-11 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer transition-colors"
-          >
-            <Unlock className="w-4 h-4" aria-hidden="true" />
-            <span>লেখা বের কর</span>
           </button>
         </div>
       </div>

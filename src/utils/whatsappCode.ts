@@ -173,3 +173,79 @@ export async function decryptCodeToText(
   );
   return new TextDecoder().decode(ptBuf);
 }
+
+export async function requestServerEncryptWhatsAppCode(
+  info: CompactStudentInfo
+): Promise<string | null> {
+  try {
+    const resp = await fetch('/api/whatsapp/encrypt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: info.name ?? '',
+        roll: info.roll ?? '',
+        className: info.className ?? '',
+        mobile: info.mobile ?? '',
+      }),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { code?: unknown };
+    return typeof data.code === 'string' && data.code.trim()
+      ? data.code.trim()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchServerWhatsAppKeyStatus(
+  idToken: string
+): Promise<{ configured: boolean } | null> {
+  try {
+    const resp = await fetch('/api/whatsapp/status', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { configured?: unknown };
+    return { configured: Boolean(data.configured) };
+  } catch {
+    return null;
+  }
+}
+
+export async function requestServerDecryptWhatsAppCode(
+  codeOrMessage: string,
+  idToken: string
+): Promise<{
+  text: string;
+  parsed: ReturnType<typeof parseCompactStudentCode>;
+}> {
+  const resp = await fetch('/api/whatsapp/decrypt', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ code: codeOrMessage }),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    text?: unknown;
+    parsed?: ReturnType<typeof parseCompactStudentCode>;
+    error?: unknown;
+  };
+  if (!resp.ok || typeof data.text !== 'string') {
+    throw new Error(
+      typeof data.error === 'string'
+        ? data.error
+        : 'লেখা বের করা যায়নি — কোড বা সার্ভারের key মিলছে না।'
+    );
+  }
+  return {
+    text: data.text,
+    parsed: data.parsed ?? parseCompactStudentCode(data.text),
+  };
+}
+

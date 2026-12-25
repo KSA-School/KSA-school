@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import {
-  buildCompactStudentCode,
   buildWhatsAppVerifyMessage,
-  encryptTextToCode,
+  requestServerEncryptWhatsAppCode,
 } from '../utils/whatsappCode';
 
 export const WHATSAPP_VERIFY_NUMBER = '8801772074735';
@@ -19,38 +18,21 @@ interface WhatsAppStudentPayload {
 interface WhatsAppVerificationModalProps {
   isOpen: boolean;
   studentData?: WhatsAppStudentPayload | null;
-  encryptionKey: string;
-  isKeyLoaded?: boolean;
   onConfirmSent: () => void;
 }
 
 export default function WhatsAppVerificationModal({
   isOpen,
   studentData,
-  encryptionKey,
-  isKeyLoaded = true,
   onConfirmSent,
 }: WhatsAppVerificationModalProps) {
   const [encryptedCode, setEncryptedCode] = useState('');
   const [isPreparing, setIsPreparing] = useState(false);
-  const [keyWaitTimedOut, setKeyWaitTimedOut] = useState(false);
 
   const phoneE164 = studentData?.phoneE164 ?? '';
   const name = studentData?.name ?? '';
   const roll = studentData?.roll ?? '';
   const className = studentData?.className ?? '';
-  const cleanKey = encryptionKey.trim();
-
-  useEffect(() => {
-    if (!isOpen || isKeyLoaded) {
-      setKeyWaitTimedOut(false);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setKeyWaitTimedOut(true);
-    }, 2500);
-    return () => window.clearTimeout(timer);
-  }, [isOpen, isKeyLoaded]);
 
   useEffect(() => {
     if (!isOpen || !phoneE164) {
@@ -59,35 +41,18 @@ export default function WhatsAppVerificationModal({
       return;
     }
 
-    if (!isKeyLoaded && !keyWaitTimedOut) {
-      setIsPreparing(true);
-      return;
-    }
-
-    if (!cleanKey) {
-      setEncryptedCode('');
-      setIsPreparing(false);
-      return;
-    }
-
     let cancelled = false;
     setIsPreparing(true);
-    const compact = buildCompactStudentCode({
+
+    void requestServerEncryptWhatsAppCode({
       name,
       roll,
       className,
       mobile: phoneE164,
-    });
-
-    void encryptTextToCode(compact, cleanKey)
+    })
       .then((code) => {
         if (!cancelled) {
-          setEncryptedCode(code);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setEncryptedCode('');
+          setEncryptedCode(code ?? '');
         }
       })
       .finally(() => {
@@ -99,7 +64,7 @@ export default function WhatsAppVerificationModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, phoneE164, name, roll, className, cleanKey, isKeyLoaded, keyWaitTimedOut]);
+  }, [isOpen, phoneE164, name, roll, className]);
 
   if (!isOpen) return null;
 

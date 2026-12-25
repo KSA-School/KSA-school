@@ -1025,7 +1025,7 @@
     },
     "/appConfig/{configId}": {
       "schema": { "$ref": "#/entities/AiHomeConfig" },
-      "description": "App-level configuration documents including AI home screen prompts (ai_home), scheduled home notice (home_notice), and WhatsApp verification code configuration (whatsapp_code)."
+      "description": "App-level configuration documents including AI home screen prompts (ai_home) and scheduled home notice (home_notice)."
     }
   }
 }

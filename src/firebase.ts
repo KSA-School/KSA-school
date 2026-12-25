@@ -1,5 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAnalytics, isSupported } from 'firebase/analytics';
+import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -9,7 +10,13 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
+export const ADMIN_EMAIL = 'h2097909@gmail.com';
+
 const app = initializeApp(firebaseConfig);
+
+export const auth = getAuth(app);
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const db = initializeFirestore(
   app,
@@ -72,15 +79,21 @@ function buildFirestoreErrorInfo(
   operationType: OperationType,
   path: string | null
 ): FirestoreErrorInfo {
+  const user = auth.currentUser;
   return {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: null,
-      email: null,
-      emailVerified: false,
-      isAnonymous: false,
-      tenantId: null,
-      providerInfo: [],
+      userId: user?.uid ?? null,
+      email: user?.email ?? null,
+      emailVerified: Boolean(user?.emailVerified),
+      isAnonymous: Boolean(user?.isAnonymous),
+      tenantId: user?.tenantId ?? null,
+      providerInfo: user
+        ? user.providerData.map((p) => ({
+            providerId: p.providerId,
+            email: p.email,
+          }))
+        : [],
     },
     operationType,
     path,

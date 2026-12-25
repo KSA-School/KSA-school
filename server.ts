@@ -913,6 +913,301 @@ async function startServer() {
     }
   });
 
+  // Server-side WhatsApp verification code encryption & admin-only decryption.
+  // Secret key stays exclusively in process.env.WHATSAPP_CODE_KEY.
+  const FIREBASE_PROJECT_ID = 'ksa-app-14520';
+  const FIREBASE_ADMIN_EMAIL = 'h2097909@gmail.com';
+  const FIREBASE_JWKS_URL =
+    'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+  const WA_PBKDF2_ITERATIONS = 200000;
+  const WA_CLASS_TO_CODE: Record<string, string> = {
+    প্লে: 'p',
+    নার্সারী: 'nr',
+    প্রথম: '1',
+    দ্বিতীয়: '2',
+    দ্বিতীয়: '2',
+    তৃতীয়: '3',
+    তৃতীয়: '3',
+    চতুর্থ: '4',
+    পঞ্চম: '5',
+    শিক্ষক: 't',
+  };
+  const WA_CODE_TO_CLASS: Record<string, string> = {
+    p: 'প্লে',
+    nr: 'নার্সারী',
+    '1': 'প্রথম',
+    '2': 'দ্বিতীয়',
+    '3': 'তৃতীয়',
+    '4': 'চতুর্থ',
+    '5': 'পঞ্চম',
+    t: 'শিক্ষক',
+  };
+
+  let cachedJwks: { keys: Map<string, crypto.KeyObject>; expiresAt: number } | null = null;
+
+  async function getFirebasePublicKeys(): Promise<Map<string, crypto.KeyObject>> {
+    if (cachedJwks && cachedJwks.expiresAt > Date.now()) {
+      return cachedJwks.keys;
+    }
+    const resp = await fetch(FIREBASE_JWKS_URL);
+    if (!resp.ok) {
+      throw new Error('Failed to fetch Firebase public keys.');
+    }
+    const body = (await resp.json()) as {
+      keys?: Array<crypto.JsonWebKey & { kid?: string }>;
+    };
+    const keys = new Map<string, crypto.KeyObject>();
+    for (const jwk of body.keys ?? []) {
+      if (jwk.kid) {
+        keys.set(
+          jwk.kid,
+          crypto.createPublicKey({ key: jwk, format: 'jwk' })
+        );
+      }
+    }
+    cachedJwks = { keys, expiresAt: Date.now() + 60 * 60 * 1000 };
+    return keys;
+  }
+
+  function decodeJwtSegment<T>(segment: string): T {
+    const padded = segment.replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (padded.length % 4)) % 4;
+    const raw = Buffer.from(padded + '='.repeat(padLen), 'base64').toString('utf8');
+    return JSON.parse(raw) as T;
+  }
+
+  async function verifyAdminFirebaseToken(
+    req: Request
+  ): Promise<{ ok: true; email: string } | { ok: false; status: number; error: string }> {
+    const authHeader = req.headers.authorization || '';
+    if (!authHeader.startsWith('Bearer ')) {
+      return { ok: false, status: 401, error: 'অ্যাডমিন লগইন প্রয়োজন।' };
+    }
+    const idToken = authHeader.slice(7).trim();
+    const parts = idToken.split('.');
+    if (parts.length !== 3) {
+      return { ok: false, status: 401, error: 'অবৈধ টোকেন।' };
+    }
+    try {
+      const header = decodeJwtSegment<{ alg?: string; kid?: string }>(parts[0]);
+      if (header.alg !== 'RS256' || !header.kid) {
+        return { ok: false, status: 401, error: 'অবৈধ টোকেন হেডার।' };
+      }
+      const keys = await getFirebasePublicKeys();
+      let pubKey = keys.get(header.kid);
+      if (!pubKey) {
+        cachedJwks = null;
+        pubKey = (await getFirebasePublicKeys()).get(header.kid);
+      }
+      if (!pubKey) {
+        return { ok: false, status: 401, error: 'টোকেন যাচাই করা যায়নি।' };
+      }
+      const sigBase = parts[2].replace(/-/g, '+').replace(/_/g, '/');
+      const sigPad = (4 - (sigBase.length % 4)) % 4;
+      const signature = Buffer.from(sigBase + '='.repeat(sigPad), 'base64');
+      const signedData = Buffer.from(`${parts[0]}.${parts[1]}`, 'utf8');
+      const validSig = crypto.verify('RSA-SHA256', signedData, pubKey, signature);
+      if (!validSig) {
+        return { ok: false, status: 401, error: 'অবৈধ টোকেন সিগনেচার।' };
+      }
+      const payload = decodeJwtSegment<{
+        iss?: string;
+        aud?: string;
+        exp?: number;
+        iat?: number;
+        email?: string;
+        email_verified?: boolean;
+      }>(parts[1]);
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (
+        payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}` ||
+        payload.aud !== FIREBASE_PROJECT_ID ||
+        typeof payload.exp !== 'number' ||
+        payload.exp <= nowSec ||
+        typeof payload.iat !== 'number' ||
+        payload.iat > nowSec + 60
+      ) {
+        return { ok: false, status: 401, error: 'সেশনের মেয়াদ শেষ হয়েছে।' };
+      }
+      if (
+        payload.email_verified !== true ||
+        (payload.email ?? '').toLowerCase() !== FIREBASE_ADMIN_EMAIL
+      ) {
+        return { ok: false, status: 403, error: 'এই অ্যাকাউন্টের অ্যাডমিন অনুমতি নেই।' };
+      }
+      return { ok: true, email: payload.email ?? FIREBASE_ADMIN_EMAIL };
+    } catch {
+      return { ok: false, status: 401, error: 'টোকেন যাচাই করা যায়নি।' };
+    }
+  }
+
+  function buildCompactCodeServer(input: {
+    name?: unknown;
+    roll?: unknown;
+    className?: unknown;
+    mobile?: unknown;
+  }): string {
+    const cleanName = (typeof input.name === 'string' ? input.name : '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .slice(0, 100);
+    const cleanRoll = toEnglishDigits(
+      typeof input.roll === 'string' ? input.roll : ''
+    )
+      .trim()
+      .replace(/\s+/g, '')
+      .slice(0, 30);
+    const rawClass = (typeof input.className === 'string' ? input.className : '')
+      .normalize('NFC')
+      .trim();
+    const classCode = WA_CLASS_TO_CODE[rawClass] ?? '';
+    const rawMobile = toEnglishDigits(
+      typeof input.mobile === 'string' ? input.mobile : ''
+    ).replace(/\D/g, '');
+    const localMobile =
+      rawMobile.startsWith('8801') && rawMobile.length === 13
+        ? `0${rawMobile.slice(3)}`
+        : rawMobile.slice(0, 15);
+    return `n${cleanName}r${cleanRoll}c${classCode}mn${localMobile}`;
+  }
+
+  function parseCompactCodeServer(raw: string) {
+    const match = raw.trim().match(/^n(.*)r([^rc]*)c([a-z0-9]*)mn(\d*)$/i);
+    if (!match) return null;
+    const [, name, roll, classCode, mobile] = match;
+    const lowerCode = classCode.toLowerCase();
+    return {
+      name: name.trim(),
+      roll: roll.trim(),
+      classCode: lowerCode,
+      className: WA_CODE_TO_CLASS[lowerCode] ?? classCode,
+      mobile: mobile.trim(),
+    };
+  }
+
+  function encryptWhatsAppPayload(plain: string, secretKey: string): string {
+    const salt = crypto.randomBytes(16);
+    const iv = crypto.randomBytes(12);
+    const derivedKey = crypto.pbkdf2Sync(
+      secretKey,
+      salt,
+      WA_PBKDF2_ITERATIONS,
+      32,
+      'sha256'
+    );
+    const cipher = crypto.createCipheriv('aes-256-gcm', derivedKey, iv);
+    const ct = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return Buffer.concat([salt, iv, ct, tag]).toString('base64');
+  }
+
+  function decryptWhatsAppPayload(rawCode: string, secretKey: string): string {
+    const prefix = 'Hi! আমি এপটি ব্যবহার করছি।';
+    let clean = rawCode.trim();
+    const idx = clean.indexOf(prefix);
+    if (idx !== -1) {
+      clean = clean.slice(idx + prefix.length);
+    }
+    clean = clean.replace(/\s+/g, '');
+    const raw = Buffer.from(clean, 'base64');
+    if (raw.length <= 44) {
+      throw new Error('INVALID_CODE');
+    }
+    const salt = raw.subarray(0, 16);
+    const iv = raw.subarray(16, 28);
+    const tag = raw.subarray(raw.length - 16);
+    const ct = raw.subarray(28, raw.length - 16);
+    const derivedKey = crypto.pbkdf2Sync(
+      secretKey,
+      salt,
+      WA_PBKDF2_ITERATIONS,
+      32,
+      'sha256'
+    );
+    const decipher = crypto.createDecipheriv('aes-256-gcm', derivedKey, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+  }
+
+  app.post('/api/whatsapp/encrypt', (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`wa-enc:${ip}`, 30, 60 * 1000)) {
+      res.status(429).json({
+        error: 'অনেক দ্রুত অনুরোধ পাঠানো হচ্ছে। একটু পরে আবার চেষ্টা করুন।',
+      });
+      return;
+    }
+    const secretKey = (process.env.WHATSAPP_CODE_KEY ?? '').trim();
+    if (!secretKey) {
+      res.status(503).json({
+        error: 'সার্ভারে WHATSAPP_CODE_KEY সেট করা হয়নি।',
+        code: 'WHATSAPP_KEY_MISSING',
+      });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      name?: unknown;
+      roll?: unknown;
+      className?: unknown;
+      mobile?: unknown;
+      plain?: unknown;
+    };
+    const plain =
+      typeof body.plain === 'string' && body.plain.trim()
+        ? body.plain.trim().slice(0, 300)
+        : buildCompactCodeServer(body);
+    if (!plain || plain === 'nr' || plain.length < 4) {
+      res.status(400).json({ error: 'সঠিক তথ্য দিন।' });
+      return;
+    }
+    try {
+      const code = encryptWhatsAppPayload(plain, secretKey);
+      res.json({ code });
+    } catch {
+      res.status(500).json({ error: 'কোড তৈরি করা যায়নি।' });
+    }
+  });
+
+  app.get('/api/whatsapp/status', async (req: Request, res: Response) => {
+    const authResult = await verifyAdminFirebaseToken(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const configured = Boolean((process.env.WHATSAPP_CODE_KEY ?? '').trim());
+    res.json({ configured });
+  });
+
+  app.post('/api/whatsapp/decrypt', async (req: Request, res: Response) => {
+    const authResult = await verifyAdminFirebaseToken(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const secretKey = (process.env.WHATSAPP_CODE_KEY ?? '').trim();
+    if (!secretKey) {
+      res.status(503).json({
+        error: 'সার্ভারে WHATSAPP_CODE_KEY সেট করা হয়নি।',
+        code: 'WHATSAPP_KEY_MISSING',
+      });
+      return;
+    }
+    const rawCode =
+      typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    if (!rawCode || rawCode.length > 2000) {
+      res.status(400).json({ error: 'সঠিক কোড দিন।' });
+      return;
+    }
+    try {
+      const text = decryptWhatsAppPayload(rawCode, secretKey);
+      res.json({ text, parsed: parseCompactCodeServer(text) });
+    } catch {
+      res.status(400).json({
+        error: 'লেখা বের করা যায়নি — কোড বা সার্ভারের key মিলছে না।',
+      });
+    }
+  });
+
   if (!IS_PROD) {
     const vite = await createViteServer({
       server: {
