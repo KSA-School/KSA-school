@@ -21,8 +21,6 @@ import {
   Share2,
   Trash2,
   Video,
-  Volume2,
-  VolumeX,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -85,7 +83,6 @@ interface PhotoPostsViewProps {
   photoUploadTrigger?: number;
   onFeedScroll?: (direction: 'up' | 'down') => void;
   onOverlayChange?: (isOpen: boolean) => void;
-  isOfflineData?: boolean;
   dataError?: string | null;
   onRetryLoad?: () => void;
 }
@@ -138,7 +135,6 @@ function PhotoCommentsSheet({
 }: PhotoCommentsSheetProps) {
   const [comments, setComments] = useState<PhotoComment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [isUsingCache, setIsUsingCache] = useState(false);
   const [commentsError, setCommentsError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
@@ -176,7 +172,6 @@ function PhotoCommentsSheet({
         setIsLoading(false);
         if (isNetworkOrOfflineError(err)) {
           if (commentsCountRef.current > 0) {
-            setIsUsingCache(true);
             setCommentsError(null);
             return;
           }
@@ -184,9 +179,6 @@ function PhotoCommentsSheet({
           return;
         }
         onError(err);
-      },
-      (meta) => {
-        setIsUsingCache(meta.fromCache);
       }
     );
     return () => unsub();
@@ -439,16 +431,6 @@ function PhotoCommentsSheet({
           ref={listRef}
           className="flex-1 overflow-y-auto px-4 sm:px-5 py-3.5 bg-slate-50/70 flex flex-col gap-3"
         >
-          {isUsingCache && comments.length > 0 && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="self-center inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200/80 px-3 py-1 text-[11px] font-medium text-amber-800"
-            >
-              <WifiOff className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span>অফলাইন ডেটা দেখানো হচ্ছে</span>
-            </div>
-          )}
           {actionError && (
             <p
               role="alert"
@@ -612,7 +594,6 @@ function VideoCommentsDrawer({
 }: VideoCommentsDrawerProps) {
   const [comments, setComments] = useState<VideoComment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [isUsingCache, setIsUsingCache] = useState(false);
   const [commentsError, setCommentsError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
@@ -639,7 +620,6 @@ function VideoCommentsDrawer({
         setIsLoading(false);
         if (isNetworkOrOfflineError(err)) {
           if (commentsCountRef.current > 0) {
-            setIsUsingCache(true);
             setCommentsError(null);
             return;
           }
@@ -647,9 +627,6 @@ function VideoCommentsDrawer({
           return;
         }
         onError(err);
-      },
-      (meta) => {
-        setIsUsingCache(meta.fromCache);
       }
     );
     return () => unsub();
@@ -749,16 +726,6 @@ function VideoCommentsDrawer({
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 flex flex-col gap-3 bg-slate-50/70">
-          {isUsingCache && comments.length > 0 && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="self-center inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200/80 px-3 py-1 text-[11px] font-medium text-amber-800"
-            >
-              <WifiOff className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span>অফলাইন ডেটা দেখানো হচ্ছে</span>
-            </div>
-          )}
           {actionError && (
             <p
               role="alert"
@@ -919,7 +886,6 @@ export default function PhotoPostsView({
   photoUploadTrigger = 0,
   onFeedScroll,
   onOverlayChange,
-  isOfflineData = false,
   dataError = null,
   onRetryLoad,
 }: PhotoPostsViewProps) {
@@ -978,7 +944,6 @@ export default function PhotoPostsView({
   // Full-screen video player state
   const [activeVideoKey, setActiveVideoKey] = useState<string>('');
   const [activeVideoIndex, setActiveVideoIndex] = useState<number>(0);
-  const [isVideoMuted, setIsVideoMuted] = useState<boolean>(true);
   const [loadedVideoKeys, setLoadedVideoKeys] = useState<
     Record<string, boolean>
   >({});
@@ -1001,7 +966,6 @@ export default function PhotoPostsView({
   const activeVideoIndexRef = useRef<number>(0);
   const videoLoopCyclesRef = useRef<number>(videoLoopCycles);
   const wheelCooldownUntilRef = useRef<number>(0);
-  const isVideoMutedRef = useRef<boolean>(true);
   const lastVideoScrollTopRef = useRef<number>(0);
   const lastUploadTriggerRef = useRef<number>(0);
 
@@ -1389,7 +1353,7 @@ export default function PhotoPostsView({
         }
       } else {
         if (payload.event === 'onReady') {
-          sendVideoCommand(iframe, isVideoMutedRef.current ? 'mute' : 'unMute');
+          sendVideoCommand(iframe, 'unMute');
           sendVideoCommand(iframe, 'playVideo');
         }
         if (
@@ -1419,7 +1383,7 @@ export default function PhotoPostsView({
 
     for (const [key, iframe] of videoIframesRef.current.entries()) {
       if (key === activeVideoKey) {
-        sendVideoCommand(iframe, isVideoMutedRef.current ? 'mute' : 'unMute');
+        sendVideoCommand(iframe, 'unMute');
         sendVideoCommand(iframe, 'playVideo');
       } else {
         sendVideoCommand(iframe, 'mute');
@@ -1495,18 +1459,6 @@ export default function PhotoPostsView({
       } else {
         captionInputRef.current?.focus();
       }
-    });
-  };
-
-  const handleToggleVideoMute = () => {
-    setIsVideoMuted((prev) => {
-      const nextMuted = !prev;
-      isVideoMutedRef.current = nextMuted;
-      const activeIframe = videoIframesRef.current.get(
-        activeVideoKeyRef.current
-      );
-      sendVideoCommand(activeIframe, nextMuted ? 'mute' : 'unMute');
-      return nextMuted;
     });
   };
 
@@ -1834,17 +1786,6 @@ export default function PhotoPostsView({
             </button>
           </div>
 
-          {isOfflineData && posts.length > 0 && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="self-center inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200/80 px-3 py-1 text-[11px] font-medium text-amber-800"
-            >
-              <WifiOff className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span>অফলাইন ডেটা দেখানো হচ্ছে</span>
-            </div>
-          )}
-
           {feedNotice && (
             <div
               role="status"
@@ -2165,16 +2106,6 @@ export default function PhotoPostsView({
       ) : (
         /* Full-Screen Scroll-Snap YouTube Video Feed */
         <div className="fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden">
-          {isOfflineData && videos.length > 0 && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="pointer-events-none fixed top-3 left-1/2 -translate-x-1/2 z-[55] inline-flex items-center gap-1.5 rounded-full bg-slate-900/80 border border-white/15 px-3 py-1 text-[11px] font-medium text-amber-200 backdrop-blur-xs"
-            >
-              <WifiOff className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span>অফলাইন ডেটা দেখানো হচ্ছে</span>
-            </div>
-          )}
           {videos.length === 0 ? (
             dataError ? (
               <div className="flex-1 w-full h-[100dvh] flex flex-col items-center justify-center px-6 text-center gap-4 bg-slate-950">
@@ -2337,6 +2268,12 @@ export default function PhotoPostsView({
                                     e.currentTarget,
                                     'pauseVideo'
                                   );
+                                } else {
+                                  sendVideoCommand(e.currentTarget, 'unMute');
+                                  sendVideoCommand(
+                                    e.currentTarget,
+                                    'playVideo'
+                                  );
                                 }
                               }}
                               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -2448,31 +2385,6 @@ export default function PhotoPostsView({
 
                       {/* Right-Side Thumb-Zone Action Rail */}
                       <div className="absolute bottom-[88px] sm:bottom-[90px] right-3 sm:right-6 z-30 flex flex-col items-center gap-3">
-                        {/* Mute / Unmute */}
-                        <button
-                          type="button"
-                          onClick={handleToggleVideoMute}
-                          aria-label={isVideoMuted ? 'শব্দ চালু করুন' : 'মিউট করুন'}
-                          className="flex flex-col items-center gap-1 cursor-pointer group"
-                        >
-                          <span className="w-11 h-11 rounded-full bg-white/15 backdrop-blur-md group-hover:bg-white/25 text-white flex items-center justify-center transition-colors">
-                            {isVideoMuted ? (
-                              <VolumeX
-                                className="w-5 h-5"
-                                aria-hidden="true"
-                              />
-                            ) : (
-                              <Volume2
-                                className="w-5 h-5"
-                                aria-hidden="true"
-                              />
-                            )}
-                          </span>
-                          <span className="text-[11px] font-medium text-white/90">
-                            {isVideoMuted ? 'মিউট' : 'শব্দ'}
-                          </span>
-                        </button>
-
                         {/* Like */}
                         <button
                           type="button"

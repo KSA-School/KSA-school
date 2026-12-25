@@ -310,7 +310,7 @@ export default function StudentDirectoryManager({
           {statusSection === 'pending'
             ? 'পূরণকৃত তালিকা'
             : statusSection === 'applied'
-              ? 'আবেদনকৃত তালিকা'
+              ? 'আবেদন তালিকা'
               : 'অনুমোদিত তালিকা'}
         </h1>
         {notice && (
@@ -339,6 +339,24 @@ export default function StudentDirectoryManager({
         <button
           type="button"
           disabled={isBusy}
+          onClick={handleSwitchToApplied}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] rounded-xl text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 ${
+            statusSection === 'applied'
+              ? 'bg-slate-900 text-white ring-2 ring-slate-900 ring-offset-2'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+          }`}
+        >
+          <Inbox className="w-4 h-4" aria-hidden="true" />
+          <span>
+            {appliedCount > 0
+              ? `আবেদন (${toBengaliDigits(appliedCount)})`
+              : 'আবেদন'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          disabled={isBusy}
           onClick={() => void handleBulkCancel()}
           className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600"
         >
@@ -359,22 +377,6 @@ export default function StudentDirectoryManager({
           <ClipboardList className="w-4 h-4" aria-hidden="true" />
           পূরণকৃত
         </button>
-
-        {appliedCount > 0 && (
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={handleSwitchToApplied}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 min-h-[42px] rounded-xl text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 ${
-              statusSection === 'applied'
-                ? 'bg-slate-900 text-white'
-                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:text-slate-900'
-            }`}
-          >
-            <Inbox className="w-4 h-4" aria-hidden="true" />
-            <span>আবেদনকৃত ({toBengaliDigits(appliedCount)})</span>
-          </button>
-        )}
 
         <button
           type="button"

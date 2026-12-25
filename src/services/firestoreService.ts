@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocFromCache,
+  getDocFromServer,
   getDocs,
   getDocsFromCache,
   increment,
@@ -135,6 +136,11 @@ import {
   sanitizeHomeNoticeConfig,
   type HomeNoticeConfig,
 } from '../types/homeNotice';
+import {
+  DEFAULT_WHATSAPP_CODE_CONFIG,
+  sanitizeWhatsAppCodeConfig,
+  type WhatsAppCodeConfig,
+} from '../types/whatsappCode';
 import {
   uploadAudioWithFallback,
   uploadImageWithFallback,
@@ -520,6 +526,157 @@ export async function addDirectoryEntryToFirestore(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
+}
+
+const inFlightWhatsAppApplications = new Map<string, Promise<void>>();
+
+export function submitWhatsAppApplicationToFirestore(
+  rawPhone: string,
+  submitted?: {
+    name?: string;
+    roll?: string;
+    className?: ClassOption | '';
+  }
+): Promise<void> {
+  const normalizedMobile = normalizePhoneToE164(rawPhone).slice(0, 30);
+  const phoneId = normalizedMobile.replace(/\D/g, '');
+  if (!phoneId || !/^\+[1-9]\d{7,14}$/.test(normalizedMobile)) {
+    return Promise.resolve();
+  }
+
+  const existingPromise = inFlightWhatsAppApplications.get(phoneId);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const task = (async () => {
+    const path = `directoryEntries/${phoneId}`;
+    const ref = doc(db, 'directoryEntries', phoneId);
+    const applyUpdateIfNeeded = async (
+      data: Record<string, unknown>
+    ): Promise<void> => {
+      if (data.approved === true || data.status === 'approved') {
+        return;
+      }
+      const existingMobileNormalized =
+        typeof data.mobileNormalized === 'string'
+          ? data.mobileNormalized.trim()
+          : '';
+      if (data.status !== 'applied' || !existingMobileNormalized) {
+        const patch: Record<string, unknown> = {
+          status: 'applied',
+          updatedAt: serverTimestamp(),
+        };
+        if (!existingMobileNormalized) {
+          patch.mobileNormalized = normalizedMobile;
+        }
+        await updateDoc(ref, patch);
+      }
+    };
+
+    try {
+      const snap = await getDocFromServer(ref);
+      if (snap.exists()) {
+        await applyUpdateIfNeeded(snap.data());
+        return;
+      }
+
+      let profileName = (submitted?.name ?? '').trim().slice(0, 100);
+      let profileRoll = (submitted?.roll ?? '').trim().slice(0, 30);
+      let profileClass: ClassOption = isValidClassName(submitted?.className)
+        ? submitted.className
+        : 'প্লে';
+      let profilePhoto = '';
+      let profileFather = '';
+      let profileMother = '';
+      try {
+        const profileSnap = await getDoc(
+          doc(db, 'userProfiles', `u_${phoneId}`)
+        );
+        if (profileSnap.exists()) {
+          const p = profileSnap.data();
+          if (!profileName && typeof p.name === 'string') {
+            profileName = p.name.trim().slice(0, 100);
+          }
+          if (!profileRoll && typeof p.roll === 'string') {
+            profileRoll = p.roll.trim().slice(0, 30);
+          }
+          if (
+            !isValidClassName(submitted?.className) &&
+            isValidClassName(p.className)
+          ) {
+            profileClass = p.className;
+          }
+          if (
+            typeof p.photoDataUrl === 'string' &&
+            p.photoDataUrl.length <= 150000
+          ) {
+            profilePhoto = p.photoDataUrl;
+          }
+          if (typeof p.fatherName === 'string') {
+            profileFather = p.fatherName.trim().slice(0, 100);
+          }
+          if (typeof p.motherName === 'string') {
+            profileMother = p.motherName.trim().slice(0, 100);
+          }
+        }
+      } catch {
+        // Proceed cleanly even if profile lookup is unavailable
+      }
+
+      const displayName = (
+        profileName ||
+        (normalizedMobile.startsWith('+880')
+          ? `0${normalizedMobile.slice(4)}`
+          : normalizedMobile)
+      ).slice(0, 100);
+
+      try {
+        await setDoc(ref, {
+          name: displayName,
+          roll: profileRoll,
+          memberId: phoneId,
+          className: profileClass,
+          fatherName: profileFather,
+          motherName: profileMother,
+          mobile: normalizedMobile,
+          mobileNormalized: normalizedMobile,
+          gmail: '',
+          photoDataUrl: profilePhoto,
+          approved: false,
+          status: 'applied',
+          createdBy: `u_${phoneId}`,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (createError) {
+        if (isNetworkOrOfflineError(createError)) {
+          return;
+        }
+        // Handle cross-tab race where another tab created the document simultaneously
+        try {
+          const retrySnap = await getDocFromServer(ref);
+          if (retrySnap.exists()) {
+            await applyUpdateIfNeeded(retrySnap.data());
+            return;
+          }
+        } catch {
+          // Fall through to report original error
+        }
+        throw createError;
+      }
+    } catch (error) {
+      if (isNetworkOrOfflineError(error)) {
+        return;
+      }
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  })().finally(() => {
+    inFlightWhatsAppApplications.delete(phoneId);
+  });
+
+  inFlightWhatsAppApplications.set(phoneId, task);
+  return task;
 }
 
 export async function updateDirectoryEntryInFirestore(
@@ -1500,6 +1657,70 @@ export async function saveUserProfileToFirestore(params: {
       });
     }
   } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function upsertUserProfileBasicFieldsInFirestore(params: {
+  id: string;
+  name: string;
+  roll: string;
+  className: ClassOption | '';
+  mobile: string;
+}): Promise<void> {
+  if (!isValidFirestoreId(params.id)) return;
+  const path = `userProfiles/${params.id}`;
+  const cleanName = params.name.trim().slice(0, 100);
+  const cleanRoll = params.roll.trim().slice(0, 30);
+  const cleanClass: ClassOption | '' =
+    params.className === '' || isValidClassName(params.className)
+      ? params.className
+      : '';
+  const cleanMobile = params.mobile.trim().slice(0, 30);
+  try {
+    const ref = doc(db, 'userProfiles', params.id);
+    const snap = await getDocFromServer(ref);
+    if (snap.exists()) {
+      const existing = snap.data();
+      await updateDoc(ref, {
+        name: cleanName || (typeof existing.name === 'string' ? existing.name : ''),
+        roll: cleanRoll || (typeof existing.roll === 'string' ? existing.roll : ''),
+        className:
+          cleanClass ||
+          (typeof existing.className === 'string' &&
+          (existing.className === '' || isValidClassName(existing.className))
+            ? existing.className
+            : ''),
+        memberId: typeof existing.memberId === 'string' ? existing.memberId : '',
+        mobile:
+          cleanMobile ||
+          (typeof existing.mobile === 'string' ? existing.mobile : ''),
+        fatherName:
+          typeof existing.fatherName === 'string' ? existing.fatherName : '',
+        motherName:
+          typeof existing.motherName === 'string' ? existing.motherName : '',
+        photoDataUrl:
+          typeof existing.photoDataUrl === 'string'
+            ? existing.photoDataUrl
+            : '',
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        name: cleanName,
+        roll: cleanRoll,
+        className: cleanClass,
+        memberId: '',
+        mobile: cleanMobile,
+        fatherName: '',
+        motherName: '',
+        photoDataUrl: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    if (isNetworkOrOfflineError(error)) return;
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
@@ -2563,4 +2784,76 @@ export async function saveHomeNoticeConfigToFirestore(
     handleFirestoreError(error, OperationType.WRITE, HOME_NOTICE_CONFIG_PATH);
   }
 }
+
+const WHATSAPP_CODE_CONFIG_PATH = 'appConfig/whatsapp_code';
+
+export function subscribeWhatsAppCodeConfig(
+  onData: (config: WhatsAppCodeConfig) => void,
+  onError?: (err: Error) => void,
+  onMeta?: (meta: SnapshotMeta) => void
+): () => void {
+  const ref = doc(db, 'appConfig', 'whatsapp_code');
+  let hasReceivedData = false;
+
+  const processSnapshot = (snap: DocumentSnapshot<DocumentData>) => {
+    hasReceivedData = true;
+    onMeta?.({
+      fromCache: Boolean(snap.metadata.fromCache),
+      hasPendingWrites: Boolean(snap.metadata.hasPendingWrites),
+    });
+    if (!snap.exists()) {
+      onData(DEFAULT_WHATSAPP_CODE_CONFIG);
+      return;
+    }
+    const data = snap.data();
+    onData(
+      sanitizeWhatsAppCodeConfig({
+        encryptionKey:
+          typeof data.encryptionKey === 'string' ? data.encryptionKey : '',
+      })
+    );
+  };
+
+  return onSnapshot(ref, processSnapshot, (error) => {
+    if (!onError) return;
+    handleDocSnapshotError({
+      error,
+      path: WHATSAPP_CODE_CONFIG_PATH,
+      ref,
+      hasData: () => hasReceivedData,
+      onCacheSnapshot: processSnapshot,
+      onMeta,
+      onError,
+    });
+  });
+}
+
+export async function saveWhatsAppCodeConfigToFirestore(
+  config: WhatsAppCodeConfig
+): Promise<void> {
+  const clean = sanitizeWhatsAppCodeConfig(config);
+  const ref = doc(db, 'appConfig', 'whatsapp_code');
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        encryptionKey: clean.encryptionKey,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        encryptionKey: clean.encryptionKey,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      WHATSAPP_CODE_CONFIG_PATH
+    );
+  }
+}
+
 

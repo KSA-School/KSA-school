@@ -14,6 +14,7 @@ const ADMIN_LAZY_CHUNKS = [
   'MarksheetManager',
   'AiConfigAdminView',
   'HomeNoticeAdminView',
+  'WhatsAppCodeAdminView',
   'QuotaLimitsView',
 ] as const;
 

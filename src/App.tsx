@@ -15,8 +15,11 @@ import FloatingBottomNav, {
 } from './components/FloatingBottomNav';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import PWAInstallGate, { readPwaGateBypass } from './components/PWAInstallGate';
-import PhoneAuthModal from './components/PhoneAuthModal';
+import PhoneAuthModal, {
+  type AuthStudentFormData,
+} from './components/PhoneAuthModal';
 import PhotoPostsView from './components/PhotoPostsView';
+import WhatsAppVerificationModal from './components/WhatsAppVerificationModal';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   fetchCurrentSession,
@@ -50,20 +53,24 @@ import {
   resetTodayQuizLeaderboardFromFirestore,
   saveAiHomeConfigToFirestore,
   saveHomeNoticeConfigToFirestore,
+  saveWhatsAppCodeConfigToFirestore,
   saveMarksheetToFirestore,
   saveUserProfileToFirestore,
+  upsertUserProfileBasicFieldsInFirestore,
   fetchContacts,
   fetchGalleryImages,
   fetchQuizQuestions,
   subscribeAiHomeConfig,
   subscribeDirectoryEntries,
   subscribeHomeNoticeConfig,
+  subscribeWhatsAppCodeConfig,
   subscribeMarksheets,
   subscribePhotoPosts,
   subscribeTodayQuizLeaderboard,
   subscribeUserProfiles,
   subscribeVideoPosts,
   submitQuizLeaderboardScore,
+  submitWhatsAppApplicationToFirestore,
   togglePhotoPostLikeInFirestore,
   toggleVideoPostLikeInFirestore,
   updateDirectoryEntryInFirestore,
@@ -81,6 +88,10 @@ import {
   isHomeNoticeActive,
   type HomeNoticeConfig,
 } from './types/homeNotice';
+import {
+  DEFAULT_WHATSAPP_CODE_CONFIG,
+  type WhatsAppCodeConfig,
+} from './types/whatsappCode';
 import {
   createEmptyUserProfile,
   phoneToUserId,
@@ -101,6 +112,41 @@ import {
   type QuizQuestionInput,
   type QuizQuestionItem,
 } from './types/quiz';
+
+const PENDING_WHATSAPP_VERIFY_KEY = 'ksa_pending_whatsapp_verify_v1';
+
+interface PendingWhatsAppVerify {
+  phoneE164: string;
+  name?: string;
+  roll?: string;
+  className?: ClassOption | '';
+  createdAt: number;
+}
+
+function readPendingWhatsAppVerify(): PendingWhatsAppVerify | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(PENDING_WHATSAPP_VERIFY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingWhatsAppVerify>;
+    if (typeof parsed.phoneE164 === 'string' && parsed.phoneE164.trim()) {
+      return {
+        phoneE164: parsed.phoneE164.trim(),
+        name: typeof parsed.name === 'string' ? parsed.name.trim() : '',
+        roll: typeof parsed.roll === 'string' ? parsed.roll.trim() : '',
+        className:
+          typeof parsed.className === 'string'
+            ? (parsed.className as ClassOption | '')
+            : '',
+        createdAt:
+          typeof parsed.createdAt === 'number' ? parsed.createdAt : Date.now(),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 type PageView =
   | 'student'
@@ -197,6 +243,8 @@ function SchoolApp() {
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
   const [authModalReason, setAuthModalReason] = useState<string>('');
+  const [pendingWhatsAppVerify, setPendingWhatsAppVerify] =
+    useState<PendingWhatsAppVerify | null>(() => readPendingWhatsAppVerify());
   const pendingAuthActionRef = useRef<(() => void) | null>(null);
 
   const lastSessionCheckRef = useRef<number>(0);
@@ -253,17 +301,104 @@ function SchoolApp() {
     [authSession, verifyActiveSession]
   );
 
-  const handleAuthSuccess = useCallback((session: AuthSession) => {
-    lastSessionCheckRef.current = Date.now();
-    setAuthSession(session);
+  const handleAuthSuccess = useCallback(
+    (session: AuthSession, formData?: AuthStudentFormData) => {
+      lastSessionCheckRef.current = Date.now();
+      setAuthSession(session);
+      setAuthModalOpen(false);
+      try {
+        window.localStorage.removeItem(PENDING_WHATSAPP_VERIFY_KEY);
+      } catch {
+        // ignore storage errors
+      }
+      setPendingWhatsAppVerify(null);
+      if (formData && (formData.name || formData.roll || formData.className)) {
+        const userId = phoneToUserId(session.user.phoneE164);
+        if (userId) {
+          void upsertUserProfileBasicFieldsInFirestore({
+            id: userId,
+            name: formData.name,
+            roll: formData.roll,
+            className: formData.className,
+            mobile: toLocalBangladeshiPhone(session.user.phoneE164),
+          }).catch(() => {
+            // Non-blocking profile prefill save
+          });
+        }
+      }
+      const pending = pendingAuthActionRef.current;
+      pendingAuthActionRef.current = null;
+      setAuthModalReason('');
+      if (pending) {
+        pending();
+      }
+    },
+    []
+  );
+
+  const handleWhatsAppFallback = useCallback((payload: AuthStudentFormData) => {
+    const cleanPhone = payload.phoneE164.trim();
+    if (!cleanPhone) return;
+    const record: PendingWhatsAppVerify = {
+      phoneE164: cleanPhone,
+      name: payload.name.trim(),
+      roll: payload.roll.trim(),
+      className: payload.className,
+      createdAt: Date.now(),
+    };
+    try {
+      window.localStorage.setItem(
+        PENDING_WHATSAPP_VERIFY_KEY,
+        JSON.stringify(record)
+      );
+    } catch {
+      // ignore storage errors
+    }
     setAuthModalOpen(false);
-    const pending = pendingAuthActionRef.current;
     pendingAuthActionRef.current = null;
     setAuthModalReason('');
-    if (pending) {
-      pending();
-    }
+    setPendingWhatsAppVerify(record);
   }, []);
+
+  const handleConfirmWhatsAppSent = useCallback(() => {
+    if (pendingWhatsAppVerify?.phoneE164) {
+      void submitWhatsAppApplicationToFirestore(
+        pendingWhatsAppVerify.phoneE164,
+        {
+          name: pendingWhatsAppVerify.name,
+          roll: pendingWhatsAppVerify.roll,
+          className: pendingWhatsAppVerify.className,
+        }
+      ).catch((err) => {
+        console.warn('WhatsApp application sync skipped:', err);
+      });
+    }
+    try {
+      window.localStorage.removeItem(PENDING_WHATSAPP_VERIFY_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setPendingWhatsAppVerify(null);
+  }, [pendingWhatsAppVerify]);
+
+  useEffect(() => {
+    if (!pendingWhatsAppVerify?.phoneE164) return;
+    void submitWhatsAppApplicationToFirestore(
+      pendingWhatsAppVerify.phoneE164,
+      {
+        name: pendingWhatsAppVerify.name,
+        roll: pendingWhatsAppVerify.roll,
+        className: pendingWhatsAppVerify.className,
+      }
+    ).catch((err) => {
+      console.warn('WhatsApp application retry skipped:', err);
+    });
+  }, [
+    pendingWhatsAppVerify?.phoneE164,
+    pendingWhatsAppVerify?.name,
+    pendingWhatsAppVerify?.roll,
+    pendingWhatsAppVerify?.className,
+  ]);
 
   useEffect(() => {
     void verifyActiveSession(undefined, true);
@@ -437,6 +572,8 @@ function SchoolApp() {
   const [homeNoticeConfig, setHomeNoticeConfig] = useState<HomeNoticeConfig>(
     DEFAULT_HOME_NOTICE_CONFIG
   );
+  const [whatsappCodeConfig, setWhatsappCodeConfig] =
+    useState<WhatsAppCodeConfig>(DEFAULT_WHATSAPP_CODE_CONFIG);
   const [homeNoticeLoaded, setHomeNoticeLoaded] = useState<boolean>(false);
   const [dismissedNoticeKey, setDismissedNoticeKey] = useState<string | null>(
     null
@@ -449,7 +586,8 @@ function SchoolApp() {
     isBookNoticeActive &&
     activePage === 'student' &&
     dismissedNoticeKey !== currentNoticeKey &&
-    !authModalOpen;
+    !authModalOpen &&
+    !pendingWhatsAppVerify;
   const [quizLeaderboard, setQuizLeaderboard] = useState<
     QuizLeaderboardEntry[]
   >([]);
@@ -828,6 +966,17 @@ function SchoolApp() {
       (meta) => handleSliceMeta('homeNotice', meta)
     );
   }, [handleSliceError, handleSliceMeta]);
+
+  useEffect(() => {
+    return subscribeWhatsAppCodeConfig(
+      (cfg) => {
+        setWhatsappCodeConfig(cfg);
+      },
+      () => {
+        // Silently keep default config if unavailable
+      }
+    );
+  }, []);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -1441,11 +1590,6 @@ function SchoolApp() {
             photoUploadTrigger={photoUploadTrigger}
             onFeedScroll={handleFeedScroll}
             onOverlayChange={handleOverlayChange}
-            isOfflineData={
-              feedTab === 'videos'
-                ? Boolean(offlineSlices.videoPosts)
-                : Boolean(offlineSlices.photoPosts)
-            }
             dataError={
               feedTab === 'videos'
                 ? sliceErrors.videoPosts ?? null
@@ -1517,6 +1661,8 @@ function SchoolApp() {
                 onSaveAiHomeConfig={saveAiHomeConfigToFirestore}
                 homeNoticeConfig={homeNoticeConfig}
                 onSaveHomeNoticeConfig={saveHomeNoticeConfigToFirestore}
+                whatsappCodeConfig={whatsappCodeConfig}
+                onSaveWhatsAppCodeConfig={saveWhatsAppCodeConfigToFirestore}
                 onOpenStudentPanel={() => navigateTo('student')}
                 onOpenContact={() => openContactFrom('admin')}
                 onOpenVoiceTool={() => setVoiceToolOpen(true)}
@@ -1600,12 +1746,29 @@ function SchoolApp() {
       <PhoneAuthModal
         isOpen={authModalOpen}
         reasonLabel={authModalReason}
+        initialProfile={
+          authSession
+            ? {
+                name: activeUserProfile.name,
+                roll: activeUserProfile.roll,
+                className: activeUserProfile.className,
+                mobile: activeUserProfile.mobile,
+              }
+            : undefined
+        }
         onClose={() => {
           setAuthModalOpen(false);
           pendingAuthActionRef.current = null;
           setAuthModalReason('');
         }}
         onSuccess={handleAuthSuccess}
+        onFallbackTimeout={handleWhatsAppFallback}
+      />
+      <WhatsAppVerificationModal
+        isOpen={Boolean(pendingWhatsAppVerify)}
+        studentData={pendingWhatsAppVerify}
+        encryptionKey={whatsappCodeConfig.encryptionKey}
+        onConfirmSent={handleConfirmWhatsAppSent}
       />
       {isBookNoticeActive && (
         <BookDistributionNoticeModal

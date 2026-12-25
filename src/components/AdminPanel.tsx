@@ -4,6 +4,7 @@ import {
   Gauge,
   GraduationCap,
   ImagePlus,
+  KeyRound,
   Loader2,
   Megaphone,
   Mic,
@@ -28,6 +29,7 @@ import type {
 } from '../types/quiz';
 import type { AiHomeConfig } from '../types/ai';
 import type { HomeNoticeConfig } from '../types/homeNotice';
+import type { WhatsAppCodeConfig } from '../types/whatsappCode';
 // Lazy-load each admin sub-view so opening the dashboard stays lightweight
 const AiConfigAdminView = lazy(() => import('./AiConfigAdminView'));
 const GalleryUploadView = lazy(() => import('./GalleryUploadView'));
@@ -36,6 +38,7 @@ const MarksheetManager = lazy(() => import('./MarksheetManager'));
 const QuizAdminView = lazy(() => import('./QuizAdminView'));
 const QuotaLimitsView = lazy(() => import('./QuotaLimitsView'));
 const StudentDirectoryManager = lazy(() => import('./StudentDirectoryManager'));
+const WhatsAppCodeAdminView = lazy(() => import('./WhatsAppCodeAdminView'));
 
 function AdminSubPageFallback({ label }: { label: string }) {
   return (
@@ -61,7 +64,8 @@ export type AdminSubPage =
   | 'quiz'
   | 'limits'
   | 'ai-config'
-  | 'home-notice';
+  | 'home-notice'
+  | 'whatsapp-code';
 
 interface AdminPanelProps {
   subPage: AdminSubPage;
@@ -126,6 +130,8 @@ interface AdminPanelProps {
   onSaveAiHomeConfig: (config: AiHomeConfig) => Promise<void>;
   homeNoticeConfig: HomeNoticeConfig;
   onSaveHomeNoticeConfig: (config: HomeNoticeConfig) => Promise<void>;
+  whatsappCodeConfig: WhatsAppCodeConfig;
+  onSaveWhatsAppCodeConfig: (config: WhatsAppCodeConfig) => Promise<void>;
 }
 
 export default function AdminPanel({
@@ -167,6 +173,8 @@ export default function AdminPanel({
   onSaveAiHomeConfig,
   homeNoticeConfig,
   onSaveHomeNoticeConfig,
+  whatsappCodeConfig,
+  onSaveWhatsAppCodeConfig,
 }: AdminPanelProps) {
   if (subPage === 'upload') {
     return (
@@ -259,6 +267,17 @@ export default function AdminPanel({
         <HomeNoticeAdminView
           config={homeNoticeConfig}
           onSaveConfig={onSaveHomeNoticeConfig}
+        />
+      </Suspense>
+    );
+  }
+
+  if (subPage === 'whatsapp-code') {
+    return (
+      <Suspense fallback={<AdminSubPageFallback label="WhatsApp কোড" />}>
+        <WhatsAppCodeAdminView
+          config={whatsappCodeConfig}
+          onSaveConfig={onSaveWhatsAppCodeConfig}
         />
       </Suspense>
     );
@@ -413,6 +432,19 @@ export default function AdminPanel({
             </span>
             <span className="text-sm font-semibold text-slate-900 leading-snug">
               সীমা ও ব্যবহার
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onChangeSubPage('whatsapp-code')}
+            className="group flex items-center gap-3.5 p-3 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer text-left"
+          >
+            <span className="w-12 h-12 shrink-0 rounded-2xl bg-gradient-to-br from-[#25D366] to-[#128C7E] text-white shadow-xs flex items-center justify-center transition-transform duration-150 group-hover:scale-105">
+              <KeyRound className="w-6 h-6" aria-hidden="true" />
+            </span>
+            <span className="text-sm font-semibold text-slate-900 leading-snug">
+              WhatsApp কোড
             </span>
           </button>
 

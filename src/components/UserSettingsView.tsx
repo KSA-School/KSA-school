@@ -34,14 +34,7 @@ export default function UserSettingsView({
   const [className, setClassName] = useState<ClassOption | ''>(
     selectedProfile?.className ?? ''
   );
-  const [memberId, setMemberId] = useState(selectedProfile?.memberId ?? '');
   const [mobile, setMobile] = useState(selectedProfile?.mobile ?? '');
-  const [fatherName, setFatherName] = useState(
-    selectedProfile?.fatherName ?? ''
-  );
-  const [motherName, setMotherName] = useState(
-    selectedProfile?.motherName ?? ''
-  );
   const [photoDataUrl, setPhotoDataUrl] = useState(
     selectedProfile?.photoDataUrl ?? ''
   );
@@ -56,10 +49,7 @@ export default function UserSettingsView({
     setName(selectedProfile.name);
     setRoll(selectedProfile.roll);
     setClassName(selectedProfile.className);
-    setMemberId(selectedProfile.memberId);
     setMobile(selectedProfile.mobile);
-    setFatherName(selectedProfile.fatherName);
-    setMotherName(selectedProfile.motherName);
     setPhotoDataUrl(selectedProfile.photoDataUrl);
   }, [
     selectedProfile?.id,
@@ -67,10 +57,7 @@ export default function UserSettingsView({
     selectedProfile?.name,
     selectedProfile?.roll,
     selectedProfile?.className,
-    selectedProfile?.memberId,
     selectedProfile?.mobile,
-    selectedProfile?.fatherName,
-    selectedProfile?.motherName,
     selectedProfile?.photoDataUrl,
   ]);
 
@@ -107,10 +94,10 @@ export default function UserSettingsView({
         name,
         roll,
         className,
-        memberId,
+        memberId: selectedProfile.memberId,
         mobile,
-        fatherName,
-        motherName,
+        fatherName: selectedProfile.fatherName,
+        motherName: selectedProfile.motherName,
         photoDataUrl,
       });
       setFeedback({
@@ -244,47 +231,19 @@ export default function UserSettingsView({
           </label>
 
           <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-800">
-            আইডি নম্বর
+            মোবাইল নম্বর
             <input
-              type="text"
-              maxLength={40}
-              value={memberId}
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              maxLength={30}
+              value={mobile}
               onChange={(e) => {
-                setMemberId(e.target.value);
+                setMobile(e.target.value);
                 if (feedback) setFeedback(null);
               }}
-              placeholder="আইডি নম্বর (ঐচ্ছিক)"
-              className="h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50/60 text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
-            />
-          </label>
-
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-800">
-            পিতার নাম
-            <input
-              type="text"
-              maxLength={100}
-              value={fatherName}
-              onChange={(e) => {
-                setFatherName(e.target.value);
-                if (feedback) setFeedback(null);
-              }}
-              placeholder="পিতার নাম (ঐচ্ছিক)"
-              className="h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50/60 text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
-            />
-          </label>
-
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-800 sm:col-span-2">
-            মাতার নাম
-            <input
-              type="text"
-              maxLength={100}
-              value={motherName}
-              onChange={(e) => {
-                setMotherName(e.target.value);
-                if (feedback) setFeedback(null);
-              }}
-              placeholder="মাতার নাম (ঐচ্ছিক)"
-              className="h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50/60 text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+              placeholder="01XXXXXXXXX"
+              className="h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50/60 text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900 tabular-nums"
             />
           </label>
         </div>

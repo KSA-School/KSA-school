@@ -26,10 +26,13 @@ import {
   verifyPhoneOtp,
   type AuthSession,
 } from '../services/authService';
+import {
+  CLASS_OPTIONS,
+  type ClassOption,
+} from '../types/directory';
 import { toBengaliDigits, toEnglishDigits } from '../utils/bengali';
 
 type AuthStep = 'phone' | 'otp' | 'set-password' | 'password';
-type OtpStatusKind = 'initial' | 'resent' | 'reset';
 
 const CODE_LENGTH = 6;
 
@@ -43,11 +46,25 @@ interface OtpCredentialRequestOptions extends CredentialRequestOptions {
   };
 }
 
+export interface AuthStudentFormData {
+  name: string;
+  roll: string;
+  className: ClassOption | '';
+  phoneE164: string;
+}
+
 interface PhoneAuthModalProps {
   isOpen: boolean;
   reasonLabel?: string;
+  initialProfile?: {
+    name?: string;
+    roll?: string;
+    className?: ClassOption | '';
+    mobile?: string;
+  };
   onClose: () => void;
-  onSuccess: (session: AuthSession) => void;
+  onSuccess: (session: AuthSession, formData?: AuthStudentFormData) => void;
+  onFallbackTimeout?: (payload: AuthStudentFormData) => void;
 }
 
 interface SixBoxCodeInputProps {
@@ -254,14 +271,19 @@ function SixBoxCodeInput({
 export default function PhoneAuthModal({
   isOpen,
   reasonLabel,
+  initialProfile,
   onClose,
   onSuccess,
+  onFallbackTimeout,
 }: PhoneAuthModalProps) {
   const [step, setStep] = useState<AuthStep>('phone');
+  const [nameInput, setNameInput] = useState('');
+  const [rollInput, setRollInput] = useState('');
+  const [classInput, setClassInput] = useState<ClassOption | ''>('');
   const [phoneInput, setPhoneInput] = useState('');
   const [normalizedPhone, setNormalizedPhone] = useState('');
   const [otpInput, setOtpInput] = useState('');
-  const [otpStatusKind, setOtpStatusKind] = useState<OtpStatusKind | null>(null);
+  const [showManualOtp, setShowManualOtp] = useState(false);
   const [otpListenerKey, setOtpListenerKey] = useState(0);
   const [setupToken, setSetupToken] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
@@ -269,15 +291,31 @@ export default function PhoneAuthModal({
   const [showPassword, setShowPassword] = useState(false);
   const [isResetFlow, setIsResetFlow] = useState(false);
   const [cooldownSec, setCooldownSec] = useState(0);
+  const [progressStartAtMs, setProgressStartAtMs] = useState<number | null>(null);
+  const [progressDurationMs, setProgressDurationMs] = useState(0);
+  const [progressPct, setProgressPct] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const fallbackTriggeredRef = useRef(false);
+  const isSubmittingRef = useRef(false);
+  const onFallbackTimeoutRef = useRef(onFallbackTimeout);
+  const normalizedPhoneRef = useRef(normalizedPhone);
+  const nameInputRef = useRef(nameInput);
+  const rollInputRef = useRef(rollInput);
+  const classInputRef = useRef(classInput);
+  isSubmittingRef.current = isSubmitting;
+  onFallbackTimeoutRef.current = onFallbackTimeout;
+  normalizedPhoneRef.current = normalizedPhone;
+  nameInputRef.current = nameInput;
+  rollInputRef.current = rollInput;
+  classInputRef.current = classInput;
 
   useEffect(() => {
     if (!isOpen) {
       setStep('phone');
       setOtpInput('');
-      setOtpStatusKind(null);
+      setShowManualOtp(false);
       setOtpListenerKey(0);
       setSetupToken('');
       setPasswordInput('');
@@ -285,11 +323,20 @@ export default function PhoneAuthModal({
       setShowPassword(false);
       setIsResetFlow(false);
       setCooldownSec(0);
+      setProgressStartAtMs(null);
+      setProgressDurationMs(0);
+      setProgressPct(0);
+      fallbackTriggeredRef.current = false;
       setIsSubmitting(false);
       setErrorMsg(null);
       setInfoMsg(null);
+    } else if (initialProfile) {
+      setNameInput((prev) => prev || (initialProfile.name ?? ''));
+      setRollInput((prev) => prev || (initialProfile.roll ?? ''));
+      setClassInput((prev) => prev || (initialProfile.className ?? ''));
+      setPhoneInput((prev) => prev || (initialProfile.mobile ?? ''));
     }
-  }, [isOpen]);
+  }, [isOpen, initialProfile]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -308,7 +355,37 @@ export default function PhoneAuthModal({
     return () => window.clearInterval(timer);
   }, [cooldownSec]);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (!isOpen || step !== 'otp' || !progressStartAtMs || progressDurationMs <= 0) {
+      return;
+    }
+
+    let frameId = 0;
+    const tick = () => {
+      const elapsed = Math.max(0, Date.now() - progressStartAtMs);
+      const nextPct = Math.min(100, (elapsed / progressDurationMs) * 100);
+      setProgressPct(nextPct);
+      if (nextPct < 100) {
+        frameId = window.requestAnimationFrame(tick);
+      } else if (
+        !fallbackTriggeredRef.current &&
+        !isSubmittingRef.current &&
+        onFallbackTimeoutRef.current &&
+        normalizedPhoneRef.current
+      ) {
+        fallbackTriggeredRef.current = true;
+        onFallbackTimeoutRef.current({
+          name: nameInputRef.current.trim(),
+          roll: rollInputRef.current.trim(),
+          className: classInputRef.current,
+          phoneE164: normalizedPhoneRef.current,
+        });
+      }
+    };
+
+    frameId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frameId);
+  }, [isOpen, step, progressStartAtMs, progressDurationMs]);
 
   const handlePhoneSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -330,17 +407,36 @@ export default function PhoneAuthModal({
         // Returning user: go straight to password without sending OTP.
         setPasswordInput('');
         setIsResetFlow(false);
-        setOtpStatusKind(null);
         setStep('password');
         return;
       }
 
-      // First-time user: send OTP via TextBee.
+      const cleanName = nameInput.trim();
+      const cleanRoll = rollInput.trim();
+      if (!cleanName) {
+        setErrorMsg('আপনার নাম লিখুন।');
+        return;
+      }
+      if (!classInput) {
+        setErrorMsg('আপনার শ্রেণি নির্বাচন করুন।');
+        return;
+      }
+      if (classInput !== 'শিক্ষক' && !cleanRoll) {
+        setErrorMsg('আপনার রোল নম্বর লিখুন।');
+        return;
+      }
+
+      // First-time user: send verification SMS via TextBee.
       const otpRes = await sendPhoneOtp(status.phoneE164);
+      const waitSec = Math.max(1, otpRes.cooldownSec || 60);
       setCooldownSec(otpRes.cooldownSec);
+      setProgressStartAtMs(Date.now());
+      setProgressDurationMs(waitSec * 1000);
+      setProgressPct(0);
+      fallbackTriggeredRef.current = false;
       setOtpInput('');
       setIsResetFlow(false);
-      setOtpStatusKind('initial');
+      setShowManualOtp(false);
       setOtpListenerKey((prev) => prev + 1);
       setStep('otp');
     } catch (err) {
@@ -361,9 +457,13 @@ export default function PhoneAuthModal({
     setIsSubmitting(true);
     try {
       const otpRes = await sendPhoneOtp(normalizedPhone || phoneInput);
+      const waitSec = Math.max(1, otpRes.cooldownSec || 60);
       setCooldownSec(otpRes.cooldownSec);
+      setProgressStartAtMs(Date.now());
+      setProgressDurationMs(waitSec * 1000);
+      setProgressPct(0);
+      fallbackTriggeredRef.current = false;
       setOtpInput('');
-      setOtpStatusKind('resent');
       setOtpListenerKey((prev) => prev + 1);
     } catch (err) {
       const e = err as Error & { retryAfterSec?: number };
@@ -382,10 +482,15 @@ export default function PhoneAuthModal({
     setIsSubmitting(true);
     try {
       const otpRes = await sendPhoneOtp(normalizedPhone || phoneInput);
+      const waitSec = Math.max(1, otpRes.cooldownSec || 60);
       setCooldownSec(otpRes.cooldownSec);
+      setProgressStartAtMs(Date.now());
+      setProgressDurationMs(waitSec * 1000);
+      setProgressPct(0);
+      fallbackTriggeredRef.current = false;
       setOtpInput('');
       setIsResetFlow(true);
-      setOtpStatusKind('reset');
+      setShowManualOtp(false);
       setOtpListenerKey((prev) => prev + 1);
       setStep('otp');
     } catch (err) {
@@ -416,11 +521,10 @@ export default function PhoneAuthModal({
         setPasswordInput('');
         setConfirmPasswordInput('');
         setShowPassword(false);
-        setOtpStatusKind(null);
         setInfoMsg(
           isResetFlow
-            ? 'OTP যাচাই হয়েছে। এবার ৬ ঘরের নতুন পাসওয়ার্ড সেভ করুন।'
-            : 'OTP যাচাই হয়েছে। পরেরবার লগইনের জন্য ৬ ঘরের পাসওয়ার্ড সেভ করুন।'
+            ? 'নম্বর ভেরিফাই হয়েছে। এবার ৬ ঘরের নতুন পাসওয়ার্ড সেভ করুন।'
+            : 'নম্বর ভেরিফাই হয়েছে। পরেরবার লগইনের জন্য ৬ ঘরের পাসওয়ার্ড সেভ করুন।'
         );
         setStep('set-password');
       } catch (err) {
@@ -486,6 +590,8 @@ export default function PhoneAuthModal({
     };
   }, [isOpen, step, normalizedPhone, otpListenerKey, verifyOtpCode]);
 
+  if (!isOpen) return null;
+
   const handleSetPasswordSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -506,7 +612,12 @@ export default function PhoneAuthModal({
     setIsSubmitting(true);
     try {
       const session = await setAccountPassword(setupToken, passwordInput);
-      onSuccess(session);
+      onSuccess(session, {
+        name: nameInput.trim(),
+        roll: rollInput.trim(),
+        className: classInput,
+        phoneE164: normalizedPhone || session.user.phoneE164,
+      });
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'পাসওয়ার্ড সেভ করা যায়নি।'
@@ -528,7 +639,21 @@ export default function PhoneAuthModal({
     setIsSubmitting(true);
     try {
       const session = await loginWithPassword(normalizedPhone, passwordInput);
-      onSuccess(session);
+      const hasAnyForm =
+        Boolean(nameInput.trim()) ||
+        Boolean(rollInput.trim()) ||
+        Boolean(classInput);
+      onSuccess(
+        session,
+        hasAnyForm
+          ? {
+              name: nameInput.trim(),
+              roll: rollInput.trim(),
+              className: classInput,
+              phoneE164: normalizedPhone || session.user.phoneE164,
+            }
+          : undefined
+      );
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -545,17 +670,16 @@ export default function PhoneAuthModal({
     setErrorMsg(null);
     setInfoMsg(null);
     setOtpInput('');
-    setOtpStatusKind(null);
+    setShowManualOtp(false);
     setPasswordInput('');
     setConfirmPasswordInput('');
   };
 
-  const otpBannerText =
-    otpStatusKind === 'reset'
-      ? 'নতুন পাসওয়ার্ডের জন্য পাঠানো হচ্ছে'
-      : otpStatusKind === 'resent'
-        ? 'নতুন OTP কোড পাঠানো হচ্ছে'
-        : 'আপনার নম্বরে OTP পাঠানো হচ্ছে';
+  const supportsWebOtp =
+    typeof window !== 'undefined' &&
+    'OTPCredential' in window &&
+    Boolean(navigator.credentials && typeof navigator.credentials.get === 'function');
+  const isManualOtpVisible = showManualOtp || !supportsWebOtp;
 
   const passwordToggleButton = (
     <button
@@ -630,48 +754,28 @@ export default function PhoneAuthModal({
 
             <h2 className="text-lg font-bold tracking-tight text-slate-900">
               {step === 'phone' && 'লগইন করুন'}
-              {step === 'otp' && 'OTP যাচাই করুন'}
+              {step === 'otp' && 'নম্বর ভেরিফাই করুন'}
               {step === 'set-password' && 'নতুন পাসওয়ার্ড দিন'}
               {step === 'password' && 'পাসওয়ার্ড দিন'}
             </h2>
 
-            <p className="text-xs text-slate-500 leading-relaxed max-w-[260px]">
-              {step === 'phone' &&
-                (reasonLabel
-                  ? `${reasonLabel} ব্যবহার করতে আপনার মোবাইল নম্বর দিন`
-                  : 'আপনার মোবাইল নম্বর দিয়ে লগইন করুন')}
-              {step === 'otp' &&
-                (cooldownSec > 0
-                  ? `আপনার নম্বরে পাঠানো হচ্ছে · ${toBengaliDigits(cooldownSec)} সে.`
-                  : 'আপনার নম্বরে আসা ৬ সংখ্যার OTP কোড দিন')}
-              {step === 'set-password' &&
-                'পরেরবার এই ৬ ঘরের পাসওয়ার্ড দিয়েই লগইন করবেন'}
-              {step === 'password' &&
-                'OTP ছাড়াই আপনার পাসওয়ার্ড দিয়ে প্রবেশ করুন'}
-            </p>
+            {step !== 'otp' && (
+              <p className="text-xs text-slate-500 leading-relaxed max-w-[270px]">
+                {step === 'phone' &&
+                  (reasonLabel
+                    ? `${reasonLabel} ব্যবহার করতে আপনার মোবাইল নম্বর দিন`
+                    : 'আপনার মোবাইল নম্বর দিয়ে লগইন করুন')}
+                {step === 'set-password' &&
+                  'পরেরবার এই ৬ ঘরের পাসওয়ার্ড দিয়েই লগইন করবেন'}
+                {step === 'password' &&
+                  'পাসওয়ার্ড দিয়ে প্রবেশ করুন'}
+              </p>
+            )}
           </div>
         </div>
 
         {/* Body */}
         <div className="p-5 sm:p-6 bg-white space-y-4">
-          {step === 'otp' && otpStatusKind && cooldownSec > 0 && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/90 px-3.5 py-2.5 text-xs text-emerald-900"
-            >
-              <span className="flex items-center gap-2 font-medium min-w-0">
-                <Loader2
-                  className="w-3.5 h-3.5 shrink-0 animate-spin text-emerald-600"
-                  aria-hidden="true"
-                />
-                <span className="truncate">{otpBannerText}</span>
-              </span>
-              <span className="shrink-0 font-bold text-emerald-700 tabular-nums">
-                {toBengaliDigits(cooldownSec)} সে.
-              </span>
-            </div>
-          )}
 
           {infoMsg && (
             <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/90 px-3.5 py-2.5 text-xs text-emerald-900 leading-relaxed">
@@ -689,60 +793,163 @@ export default function PhoneAuthModal({
           )}
 
           {step === 'phone' && (
-            <form onSubmit={handlePhoneSubmit} className="space-y-4">
-              <label className="block space-y-1.5">
+            <form onSubmit={handlePhoneSubmit} className="space-y-3">
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-slate-700">
+                  নাম
+                </span>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={nameInput}
+                  onChange={(e) => setNameInput(e.target.value)}
+                  placeholder="আপনার নাম লিখুন"
+                  className="w-full h-11 rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition-all"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-slate-700">
+                    রোল
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={30}
+                    value={rollInput}
+                    onChange={(e) => setRollInput(e.target.value)}
+                    placeholder="রোল নম্বর"
+                    className="w-full h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition-all"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-slate-700">
+                    শ্রেণি
+                  </span>
+                  <select
+                    value={classInput}
+                    onChange={(e) =>
+                      setClassInput(e.target.value as ClassOption | '')
+                    }
+                    className="w-full h-11 rounded-xl border border-slate-300 bg-white px-2.5 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 transition-all"
+                  >
+                    <option value="">নির্বাচন করুন</option>
+                    {CLASS_OPTIONS.map((cls) => (
+                      <option key={cls} value={cls}>
+                        {cls}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <label className="block space-y-1">
                 <span className="text-xs font-semibold text-slate-700">
                   মোবাইল নম্বর
                 </span>
                 <input
                   type="tel"
                   inputMode="tel"
-                  autoFocus
                   value={phoneInput}
                   onChange={(e) => setPhoneInput(e.target.value)}
                   placeholder="017XXXXXXXX"
-                  className="w-full h-12 rounded-xl border border-slate-300 bg-white px-3.5 text-base font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 tabular-nums transition-all"
+                  className="w-full h-11 rounded-xl border border-slate-300 bg-white px-3.5 text-base font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 tabular-nums transition-all"
                 />
               </label>
 
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="w-full h-12 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full h-12 mt-1 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 {isSubmitting && (
                   <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                 )}
-                <span>{isSubmitting ? 'পাঠানো হচ্ছে...' : 'এগিয়ে যান'}</span>
+                <span>{isSubmitting ? 'অপেক্ষা করুন...' : 'এগিয়ে যান'}</span>
               </button>
             </form>
           )}
 
           {step === 'otp' && (
-            <form onSubmit={handleOtpSubmit} className="space-y-4">
-              <SixBoxCodeInput
-                idPrefix="auth-otp"
-                label="৬ সংখ্যার OTP কোড"
-                value={otpInput}
-                onChange={setOtpInput}
-                digitsOnly
-                autoFocus
-                autoCompleteFirst="one-time-code"
-                ariaInvalid={Boolean(errorMsg)}
-              />
-
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            <div className="space-y-4">
+              <div
+                role="status"
+                aria-live="polite"
+                className="space-y-3.5 text-center"
               >
-                {isSubmitting && (
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                )}
-                <span>OTP যাচাই করুন</span>
-              </button>
+                <div className="space-y-1">
+                  <p className="text-[15px] font-semibold text-slate-800 leading-snug">
+                    কিছুক্ষণের মধ্যে নিচের মতো পপঅপ আসবে
+                  </p>
+                  <p className="text-base font-bold text-slate-950 leading-snug">
+                    সেখানে{' '}
+                    <span className="inline-block rounded-lg bg-emerald-100 px-2 py-0.5 text-emerald-800">
+                      Allow
+                    </span>{' '}
+                    বাটনে ক্লিক করুন 👇
+                  </p>
+                </div>
 
-              <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
+                {/* Full-width 100.00% Progress Bar */}
+                <div className="space-y-1.5 px-0.5">
+                  <div className="w-full h-3 rounded-full bg-slate-200 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-emerald-600 will-change-[width]"
+                      style={{
+                        width: `${Math.min(100, Math.max(0, progressPct)).toFixed(2)}%`,
+                      }}
+                    />
+                  </div>
+                  <p className="text-center text-sm font-bold text-emerald-700 tabular-nums tracking-tight">
+                    {toBengaliDigits(
+                      Math.min(100, Math.max(0, progressPct)).toFixed(2)
+                    )}
+                    %
+                  </p>
+                </div>
+
+                <img
+                  src="/assets/aistudio/Screenshot_20261212_211509_2_89f4291d.jpg"
+                  alt="Allow বাটনে ক্লিক করুন"
+                  className="w-full max-w-[260px] h-auto mx-auto rounded-2xl border border-slate-200 shadow-sm"
+                />
+
+                <p className="text-sm font-semibold text-slate-800">
+                  ক্লিক করলেই ভেরিফাই হয়ে যাবে।
+                </p>
+              </div>
+
+              {isManualOtpVisible && (
+                <form
+                  onSubmit={handleOtpSubmit}
+                  className="space-y-3 pt-2 border-t border-slate-100"
+                >
+                  <SixBoxCodeInput
+                    idPrefix="auth-otp"
+                    label="৬ সংখ্যার কোড"
+                    value={otpInput}
+                    onChange={setOtpInput}
+                    digitsOnly
+                    autoFocus={showManualOtp}
+                    autoCompleteFirst="one-time-code"
+                    ariaInvalid={Boolean(errorMsg)}
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    {isSubmitting && (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    )}
+                    <span>ভেরিফাই করুন</span>
+                  </button>
+                </form>
+              )}
+
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-500 pt-2 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={goBackToPhone}
@@ -750,6 +957,15 @@ export default function PhoneAuthModal({
                 >
                   নম্বর বদলান
                 </button>
+                {!isManualOtpVisible && (
+                  <button
+                    type="button"
+                    onClick={() => setShowManualOtp(true)}
+                    className="hover:text-slate-900 font-medium cursor-pointer"
+                  >
+                    কোড লিখুন
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={cooldownSec > 0 || isSubmitting}
@@ -757,11 +973,11 @@ export default function PhoneAuthModal({
                   className="font-semibold text-emerald-700 disabled:text-slate-400 cursor-pointer disabled:cursor-not-allowed tabular-nums"
                 >
                   {cooldownSec > 0
-                    ? `পাঠানো হচ্ছে (${toBengaliDigits(cooldownSec)} সে.)`
-                    : 'আবার OTP পাঠান'}
+                    ? `${toBengaliDigits(cooldownSec)} সে.`
+                    : 'আবার পাঠান'}
                 </button>
               </div>
-            </form>
+            </div>
           )}
 
           {step === 'set-password' && (

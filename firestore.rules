@@ -304,7 +304,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         incoming().approved == false &&
-        incoming().status == 'pending';
+        incoming().status in ['pending', 'applied'];
       allow update: if isValidId(entryId) &&
         isValidDirectoryEntry(incoming()) &&
         incoming().createdBy == existing().createdBy &&
@@ -318,6 +318,14 @@ service cloud.firestore {
               'approved', 'status', 'mobileNormalized', 'updatedAt'
             ]) &&
             existsAfter(/databases/$(database)/documents/contacts/$(entryId))
+          ) ||
+          (
+            existing().approved == false &&
+            incoming().approved == false &&
+            incoming().status == 'applied' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'mobileNormalized', 'updatedAt'
+            ])
           ) ||
           (
             incoming().approved == existing().approved &&
@@ -714,15 +722,25 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidWhatsAppCodeConfig(data) {
+      return data.keys().hasAll(['encryptionKey', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['encryptionKey', 'createdAt', 'updatedAt']) &&
+        data.encryptionKey is string &&
+        data.encryptionKey.size() <= 200 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     match /appConfig/{configId} {
-      allow get: if isValidId(configId) && configId in ['ai_home', 'home_notice'];
+      allow get: if isValidId(configId) && configId in ['ai_home', 'home_notice', 'whatsapp_code'];
       allow list: if false;
       allow create: if isValidId(configId) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
           (configId == 'ai_home' && isValidAiHomeConfig(incoming())) ||
-          (configId == 'home_notice' && isValidHomeNoticeConfig(incoming()))
+          (configId == 'home_notice' && isValidHomeNoticeConfig(incoming())) ||
+          (configId == 'whatsapp_code' && isValidWhatsAppCodeConfig(incoming()))
         );
       allow update: if isValidId(configId) &&
         incoming().createdAt == existing().createdAt &&
@@ -740,6 +758,13 @@ service cloud.firestore {
             isValidHomeNoticeConfig(incoming()) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'enabled', 'title', 'subtitle', 'bannerText', 'body', 'startAt', 'endAt', 'updatedAt'
+            ])
+          ) ||
+          (
+            configId == 'whatsapp_code' &&
+            isValidWhatsAppCodeConfig(incoming()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'encryptionKey', 'updatedAt'
             ])
           )
         );
