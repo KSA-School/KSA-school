@@ -434,7 +434,7 @@ export default function HomeNoticeAdminView({
         </div>
 
         {errorMsg && (
-          <p className="text-xs sm:text-sm font-medium text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5">
+          <p className="text-xs sm:text-sm font-medium text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5 break-words [overflow-wrap:anywhere]">
             {errorMsg}
           </p>
         )}

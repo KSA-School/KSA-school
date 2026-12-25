@@ -127,6 +127,7 @@ import {
 } from './types/quiz';
 
 const PENDING_WHATSAPP_VERIFY_KEY = 'ksa_pending_whatsapp_verify_v1';
+const SETTINGS_PAGE_ENABLED = false;
 
 interface PendingWhatsAppVerify {
   phoneE164: string;
@@ -1122,6 +1123,9 @@ function SchoolApp() {
   };
 
   const navigateTo = (page: PageView) => {
+    if (page === 'student-settings' && !SETTINGS_PAGE_ENABLED) {
+      return;
+    }
     if (page !== 'student') {
       fullscreenPausedByHomeRef.current = false;
       void enterAppFullscreen();
@@ -1207,6 +1211,7 @@ function SchoolApp() {
   }, [activePage, requireAuth]);
 
   const handleOpenProfilePage = useCallback(() => {
+    if (!SETTINGS_PAGE_ENABLED) return;
     fullscreenPausedByHomeRef.current = false;
     void enterAppFullscreen();
     requireAuth('প্রোফাইল ও সেটিংস', () => {
@@ -1610,7 +1615,11 @@ function SchoolApp() {
             onOpenContact={() => openContactFrom('student')}
             onOpenQuiz={() => navigateTo('student-quiz')}
             onOpenPosts={() => navigateTo('student-posts')}
-            onOpenSettings={() => navigateTo('student-settings')}
+            onOpenSettings={
+              SETTINGS_PAGE_ENABLED
+                ? () => navigateTo('student-settings')
+                : undefined
+            }
             onOpenAi={openAiChat}
             onOpenBookNotice={
               isBookNoticeActive
@@ -1666,7 +1675,7 @@ function SchoolApp() {
             onRetryLoad={() => setFeedRetryKey((prev) => prev + 1)}
           />
         )}
-        {activePage === 'student-settings' && (
+        {SETTINGS_PAGE_ENABLED && activePage === 'student-settings' && (
           <div className="flex-1 w-full pb-24">
             <UserSettingsView
               activeUser={activeUserProfile}
@@ -1864,11 +1873,15 @@ function SchoolApp() {
         onSelectContact={() => openContactFrom('student')}
         onSelectPosts={handleOpenPostsTab}
         onSelectAi={openAiChat}
-        onSelectSettings={handleOpenProfilePage}
+        onSelectSettings={
+          SETTINGS_PAGE_ENABLED ? handleOpenProfilePage : undefined
+        }
         onSelectQuiz={() => navigateTo('student-quiz')}
         onSelectVideos={handleOpenVideosTab}
         onSelectUpload={handleOpenPhotoUpload}
-        onSelectProfile={handleOpenProfilePage}
+        onSelectProfile={
+          SETTINGS_PAGE_ENABLED ? handleOpenProfilePage : undefined
+        }
       />
       <OfflineIndicator />
       {voiceToolOpen && (

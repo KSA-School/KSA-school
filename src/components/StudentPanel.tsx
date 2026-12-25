@@ -17,7 +17,7 @@ interface StudentPanelProps {
   onOpenContact: () => void;
   onOpenQuiz: () => void;
   onOpenPosts: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings?: () => void;
   onOpenAi: () => void;
   onOpenBookNotice?: () => void;
   noticeBannerText?: string;
@@ -268,18 +268,20 @@ export default function StudentPanel({
           </span>
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="w-[104px] sm:w-[102px] group flex flex-col items-center gap-2 p-2.5 sm:p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
-        >
-          <span className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-[20px] bg-gradient-to-br from-emerald-600 to-emerald-800 text-white shadow-md ring-1 ring-black/10 flex items-center justify-center transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
-            <Settings className="w-7 h-7" aria-hidden="true" />
-          </span>
-          <span className="text-sm font-semibold text-slate-900 whitespace-nowrap">
-            সেটিংস
-          </span>
-        </button>
+        {onOpenSettings && (
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="w-[104px] sm:w-[102px] group flex flex-col items-center gap-2 p-2.5 sm:p-3 rounded-2xl hover:bg-white/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 cursor-pointer"
+          >
+            <span className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-[20px] bg-gradient-to-br from-emerald-600 to-emerald-800 text-white shadow-md ring-1 ring-black/10 flex items-center justify-center transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
+              <Settings className="w-7 h-7" aria-hidden="true" />
+            </span>
+            <span className="text-sm font-semibold text-slate-900 whitespace-nowrap">
+              সেটিংস
+            </span>
+          </button>
+        )}
 
         <button
           type="button"

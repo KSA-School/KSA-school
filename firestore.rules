@@ -711,10 +711,10 @@ service cloud.firestore {
         ]) &&
         data.welcomeTitle is string &&
         data.welcomeTitle.size() >= 1 &&
-        data.welcomeTitle.size() <= 120 &&
+        data.welcomeTitle.size() <= 400 &&
         data.welcomeSubtitle is string &&
-        data.welcomeSubtitle.size() <= 300 &&
-        isValidBoundedStringList(data.starterPrompts, 6, 1, 160) &&
+        data.welcomeSubtitle.size() <= 950 &&
+        isValidBoundedStringList(data.starterPrompts, 6, 1, 500) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -731,14 +731,14 @@ service cloud.firestore {
         data.enabled is bool &&
         data.title is string &&
         data.title.size() >= 1 &&
-        data.title.size() <= 120 &&
+        data.title.size() <= 400 &&
         data.subtitle is string &&
-        data.subtitle.size() <= 160 &&
+        data.subtitle.size() <= 500 &&
         data.bannerText is string &&
-        data.bannerText.size() <= 160 &&
+        data.bannerText.size() <= 500 &&
         data.body is string &&
         data.body.size() >= 1 &&
-        data.body.size() <= 3000 &&
+        data.body.size() <= 9500 &&
         data.startAt is string &&
         data.startAt.size() <= 16 &&
         (data.startAt == '' || data.startAt.matches('^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$')) &&

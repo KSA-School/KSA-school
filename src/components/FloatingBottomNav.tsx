@@ -51,11 +51,11 @@ interface FloatingBottomNavProps {
   onSelectContact: () => void;
   onSelectPosts: () => void;
   onSelectAi: () => void;
-  onSelectSettings: () => void;
+  onSelectSettings?: () => void;
   onSelectQuiz: () => void;
   onSelectVideos: () => void;
   onSelectUpload: () => void;
-  onSelectProfile: () => void;
+  onSelectProfile?: () => void;
 }
 
 const IDLE_REVEAL_DELAY_MS = 2000;
@@ -207,19 +207,26 @@ export default function FloatingBottomNav({
 
   const middlePages = useMemo<NavItemConfig[][]>(() => {
     if (mode === 'posts') {
+      const secondGroup: NavItemConfig[] = [
+        { key: 'upload', label: 'আপলোড', onClick: onSelectUpload },
+      ];
+      if (onSelectProfile) {
+        secondGroup.push({
+          key: 'profile',
+          label: 'প্রোফাইল',
+          onClick: onSelectProfile,
+        });
+      }
       return [
         [
           { key: 'posts', label: 'পোস্ট', onClick: onSelectPosts },
           { key: 'videos', label: 'ভিডিও', onClick: onSelectVideos },
         ],
-        [
-          { key: 'upload', label: 'আপলোড', onClick: onSelectUpload },
-          { key: 'profile', label: 'প্রোফাইল', onClick: onSelectProfile },
-        ],
+        secondGroup,
       ];
     }
 
-    return [
+    const pages: NavItemConfig[][] = [
       [
         { key: 'contact', label: 'যোগাযোগ', onClick: onSelectContact },
         { key: 'posts', label: 'পোস্ট', onClick: onSelectPosts },
@@ -228,8 +235,13 @@ export default function FloatingBottomNav({
         { key: 'ai', label: 'AI', onClick: onSelectAi },
         { key: 'quiz', label: 'কুইজ', onClick: onSelectQuiz },
       ],
-      [{ key: 'settings', label: 'সেটিংস', onClick: onSelectSettings }],
     ];
+    if (onSelectSettings) {
+      pages.push([
+        { key: 'settings', label: 'সেটিংস', onClick: onSelectSettings },
+      ]);
+    }
+    return pages;
   }, [
     mode,
     onSelectAi,
