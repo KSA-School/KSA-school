@@ -23,14 +23,17 @@ import { isNetworkOrOfflineError } from '../firebase';
 
 interface WhatsAppCodeAdminViewProps {
   config: WhatsAppCodeConfig;
+  isLoaded?: boolean;
   onSaveConfig: (next: WhatsAppCodeConfig) => Promise<void>;
 }
 
 export default function WhatsAppCodeAdminView({
   config,
+  isLoaded = true,
   onSaveConfig,
 }: WhatsAppCodeAdminViewProps) {
   const [savedKey, setSavedKey] = useState(config.encryptionKey);
+  const [hasEditedKey, setHasEditedKey] = useState(false);
   const [showSavedKey, setShowSavedKey] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -45,9 +48,11 @@ export default function WhatsAppCodeAdminView({
   const [copiedCode, setCopiedCode] = useState(false);
 
   useEffect(() => {
-    setSavedKey(config.encryptionKey);
+    if (!hasEditedKey) {
+      setSavedKey(config.encryptionKey);
+    }
     setToolKey((prev) => prev || config.encryptionKey);
-  }, [config.encryptionKey]);
+  }, [config.encryptionKey, hasEditedKey]);
 
   const parsedPreview = parseCompactStudentCode(plainText);
 
@@ -59,6 +64,7 @@ export default function WhatsAppCodeAdminView({
     setIsSaving(true);
     try {
       await onSaveConfig({ encryptionKey: trimmed });
+      setHasEditedKey(false);
       setToolKey(trimmed);
       setSaveSuccess(true);
     } catch (err) {
@@ -125,7 +131,7 @@ export default function WhatsAppCodeAdminView({
   return (
     <section
       aria-label="WhatsApp কোড"
-      className="w-full max-w-2xl mx-auto px-4 sm:px-6 py-8 space-y-6"
+      className="w-full max-w-2xl mx-auto px-4 sm:px-6 pt-8 pb-28 space-y-6"
     >
       <div className="space-y-1">
         <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
@@ -150,9 +156,11 @@ export default function WhatsAppCodeAdminView({
               গোপন Key সেট করুন
             </h2>
             <p className="text-xs text-slate-500">
-              {config.encryptionKey
-                ? 'একটি key সেট করা আছে — চাইলে পরিবর্তন করতে পারবেন।'
-                : 'এখনো কোনো key সেট করা হয়নি।'}
+              {!isLoaded
+                ? 'বর্তমান key লোড হচ্ছে...'
+                : config.encryptionKey
+                  ? 'একটি key সেট করা আছে — চাইলে পরিবর্তন করতে পারবেন।'
+                  : 'এখনো কোনো key সেট করা হয়নি।'}
             </p>
           </div>
         </div>
@@ -166,6 +174,7 @@ export default function WhatsAppCodeAdminView({
               value={savedKey}
               onChange={(e) => {
                 setSavedKey(e.target.value);
+                setHasEditedKey(true);
                 setSaveSuccess(false);
                 setSaveError(null);
               }}
@@ -209,7 +218,7 @@ export default function WhatsAppCodeAdminView({
         <div className="flex justify-end">
           <button
             type="submit"
-            disabled={isSaving}
+            disabled={isSaving || !isLoaded}
             className="inline-flex items-center gap-2 h-11 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer transition-colors"
           >
             {isSaving && (

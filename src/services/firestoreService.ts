@@ -873,7 +873,7 @@ export async function saveMarksheetToFirestore(params: {
 
   try {
     const ref = doc(db, 'marksheets', studentId);
-    const snap = await getDoc(ref);
+    const snap = await getDocFromServer(ref);
     if (snap.exists()) {
       await updateDoc(ref, {
         className,
@@ -915,7 +915,7 @@ export async function ensureConversationForContact(
   const path = `conversations/${convId}`;
   try {
     const convRef = doc(db, 'conversations', convId);
-    const snap = await getDoc(convRef);
+    const snap = await getDocFromServer(convRef);
     if (!snap.exists()) {
       await setDoc(convRef, {
         contactId: contact.id,
@@ -1643,7 +1643,7 @@ export async function saveUserProfileToFirestore(params: {
 
   try {
     const ref = doc(db, 'userProfiles', params.id);
-    const snap = await getDoc(ref);
+    const snap = await getDocFromServer(ref);
     if (snap.exists()) {
       await updateDoc(ref, {
         ...mutableFields,
@@ -1843,7 +1843,7 @@ export async function submitQuizLeaderboardScore(params: {
 
   try {
     const ref = doc(db, 'quizLeaderboard', entryId);
-    const snap = await getDoc(ref);
+    const snap = await getDocFromServer(ref);
 
     if (snap.exists()) {
       return;
@@ -2796,13 +2796,18 @@ export function subscribeWhatsAppCodeConfig(
   let hasReceivedData = false;
 
   const processSnapshot = (snap: DocumentSnapshot<DocumentData>) => {
-    hasReceivedData = true;
+    const fromCache = Boolean(snapshotFromCache(snap));
+    if (!fromCache || snap.exists()) {
+      hasReceivedData = true;
+    }
     onMeta?.({
-      fromCache: Boolean(snap.metadata.fromCache),
+      fromCache,
       hasPendingWrites: Boolean(snap.metadata.hasPendingWrites),
     });
     if (!snap.exists()) {
-      onData(DEFAULT_WHATSAPP_CODE_CONFIG);
+      if (!fromCache) {
+        onData(DEFAULT_WHATSAPP_CODE_CONFIG);
+      }
       return;
     }
     const data = snap.data();
@@ -2813,6 +2818,10 @@ export function subscribeWhatsAppCodeConfig(
       })
     );
   };
+
+  function snapshotFromCache(snap: DocumentSnapshot<DocumentData>): boolean {
+    return Boolean(snap.metadata.fromCache);
+  }
 
   return onSnapshot(ref, processSnapshot, (error) => {
     if (!onError) return;

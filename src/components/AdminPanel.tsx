@@ -131,6 +131,7 @@ interface AdminPanelProps {
   homeNoticeConfig: HomeNoticeConfig;
   onSaveHomeNoticeConfig: (config: HomeNoticeConfig) => Promise<void>;
   whatsappCodeConfig: WhatsAppCodeConfig;
+  whatsappCodeLoaded?: boolean;
   onSaveWhatsAppCodeConfig: (config: WhatsAppCodeConfig) => Promise<void>;
 }
 
@@ -174,6 +175,7 @@ export default function AdminPanel({
   homeNoticeConfig,
   onSaveHomeNoticeConfig,
   whatsappCodeConfig,
+  whatsappCodeLoaded = true,
   onSaveWhatsAppCodeConfig,
 }: AdminPanelProps) {
   if (subPage === 'upload') {
@@ -277,6 +279,7 @@ export default function AdminPanel({
       <Suspense fallback={<AdminSubPageFallback label="WhatsApp কোড" />}>
         <WhatsAppCodeAdminView
           config={whatsappCodeConfig}
+          isLoaded={whatsappCodeLoaded}
           onSaveConfig={onSaveWhatsAppCodeConfig}
         />
       </Suspense>

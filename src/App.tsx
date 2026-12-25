@@ -574,6 +574,7 @@ function SchoolApp() {
   );
   const [whatsappCodeConfig, setWhatsappCodeConfig] =
     useState<WhatsAppCodeConfig>(DEFAULT_WHATSAPP_CODE_CONFIG);
+  const [whatsappCodeLoaded, setWhatsappCodeLoaded] = useState(false);
   const [homeNoticeLoaded, setHomeNoticeLoaded] = useState<boolean>(false);
   const [dismissedNoticeKey, setDismissedNoticeKey] = useState<string | null>(
     null
@@ -971,9 +972,10 @@ function SchoolApp() {
     return subscribeWhatsAppCodeConfig(
       (cfg) => {
         setWhatsappCodeConfig(cfg);
+        setWhatsappCodeLoaded(true);
       },
       () => {
-        // Silently keep default config if unavailable
+        setWhatsappCodeLoaded(true);
       }
     );
   }, []);
@@ -1662,6 +1664,7 @@ function SchoolApp() {
                 homeNoticeConfig={homeNoticeConfig}
                 onSaveHomeNoticeConfig={saveHomeNoticeConfigToFirestore}
                 whatsappCodeConfig={whatsappCodeConfig}
+                whatsappCodeLoaded={whatsappCodeLoaded}
                 onSaveWhatsAppCodeConfig={saveWhatsAppCodeConfigToFirestore}
                 onOpenStudentPanel={() => navigateTo('student')}
                 onOpenContact={() => openContactFrom('admin')}
@@ -1768,6 +1771,7 @@ function SchoolApp() {
         isOpen={Boolean(pendingWhatsAppVerify)}
         studentData={pendingWhatsAppVerify}
         encryptionKey={whatsappCodeConfig.encryptionKey}
+        isKeyLoaded={whatsappCodeLoaded}
         onConfirmSent={handleConfirmWhatsAppSent}
       />
       {isBookNoticeActive && (

@@ -67,11 +67,11 @@ export function extractCodeFromWhatsAppMessage(raw: string): string {
   const trimmed = raw.trim();
   const prefix = 'Hi! আমি এপটি ব্যবহার করছি।';
   if (trimmed.startsWith(prefix)) {
-    return trimmed.slice(prefix.length).trim();
+    return trimmed.slice(prefix.length).replace(/\s+/g, '');
   }
   const idx = trimmed.indexOf(prefix);
   if (idx !== -1) {
-    return trimmed.slice(idx + prefix.length).trim();
+    return trimmed.slice(idx + prefix.length).replace(/\s+/g, '');
   }
   return trimmed.replace(/\s+/g, '');
 }

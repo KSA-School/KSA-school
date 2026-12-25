@@ -20,6 +20,7 @@ interface WhatsAppVerificationModalProps {
   isOpen: boolean;
   studentData?: WhatsAppStudentPayload | null;
   encryptionKey: string;
+  isKeyLoaded?: boolean;
   onConfirmSent: () => void;
 }
 
@@ -27,10 +28,12 @@ export default function WhatsAppVerificationModal({
   isOpen,
   studentData,
   encryptionKey,
+  isKeyLoaded = true,
   onConfirmSent,
 }: WhatsAppVerificationModalProps) {
   const [encryptedCode, setEncryptedCode] = useState('');
   const [isPreparing, setIsPreparing] = useState(false);
+  const [keyWaitTimedOut, setKeyWaitTimedOut] = useState(false);
 
   const phoneE164 = studentData?.phoneE164 ?? '';
   const name = studentData?.name ?? '';
@@ -39,9 +42,25 @@ export default function WhatsAppVerificationModal({
   const cleanKey = encryptionKey.trim();
 
   useEffect(() => {
+    if (!isOpen || isKeyLoaded) {
+      setKeyWaitTimedOut(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setKeyWaitTimedOut(true);
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, isKeyLoaded]);
+
+  useEffect(() => {
     if (!isOpen || !phoneE164) {
       setEncryptedCode('');
       setIsPreparing(false);
+      return;
+    }
+
+    if (!isKeyLoaded && !keyWaitTimedOut) {
+      setIsPreparing(true);
       return;
     }
 
@@ -80,7 +99,7 @@ export default function WhatsAppVerificationModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, phoneE164, name, roll, className, cleanKey]);
+  }, [isOpen, phoneE164, name, roll, className, cleanKey, isKeyLoaded, keyWaitTimedOut]);
 
   if (!isOpen) return null;
 
